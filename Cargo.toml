@@ -18,6 +18,18 @@ serde_json = "1.0.154"
 toml = "1.2.2"
 toml_edit = "0.25.20"
 webview2-com = "0.39.1"
+# webview2-com 0.39 is built on windows 0.62 and its types only match that
+# version. Only src/win32/webview.rs uses this alias; drop it and move that
+# file to `windows` once webview2-com supports a newer windows release.
+windows062 = { package = "windows", version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

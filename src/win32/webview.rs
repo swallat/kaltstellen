@@ -18,25 +18,25 @@ use std::sync::mpsc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::System::Com::{
+use windows062::Win32::Foundation::HANDLE;
+use windows062::Win32::Foundation::{E_POINTER, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows062::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, IStream, STGM_CREATE, STGM_WRITE,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Shell::{SHCreateMemStream, SHCreateStreamOnFileEx};
-use windows::Win32::UI::WindowsAndMessaging::{
+use windows062::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows062::Win32::UI::HiDpi::GetDpiForWindow;
+use windows062::Win32::UI::Shell::{SHCreateMemStream, SHCreateStreamOnFileEx};
+use windows062::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, HWND_TOPMOST, LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
     SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
     ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_SETFOCUS,
     WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
+use windows062::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetPropW, IsIconic, SW_RESTORE, SetForegroundWindow, SetPropW,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows062::core::{PCWSTR, PWSTR};
 
 use super::wide;
 use crate::error::{Code, Error, Result};
@@ -147,7 +147,7 @@ pub fn bring_to_front(instance: &str) -> bool {
         property: Vec<u16>,
         found: Option<HWND>,
     }
-    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> windows::core::BOOL {
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> windows062::core::BOOL {
         // SAFETY: `param` points to the `Search` below for the whole call.
         let search = unsafe { &mut *(param.0 as *mut Search) };
         let mut class = [0u16; 64];
@@ -438,7 +438,7 @@ pub fn run(
         if RegisterClassExW(&wc) == 0 {
             return Err(fail(
                 "register the window class",
-                windows::core::Error::from_thread(),
+                windows062::core::Error::from_thread(),
             ));
         }
         CreateWindowExW(
@@ -495,11 +495,13 @@ pub fn run(
         let _ = settings.SetAreDefaultContextMenusEnabled(options.dev_tools);
         let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
         let _ = settings.SetIsStatusBarEnabled(false);
-        if let Ok(settings3) = windows::core::Interface::cast::<ICoreWebView2Settings3>(&settings) {
+        if let Ok(settings3) =
+            windows062::core::Interface::cast::<ICoreWebView2Settings3>(&settings)
+        {
             let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(options.dev_tools);
         }
         if let Some(theme) = options.theme
-            && let Ok(webview13) = windows::core::Interface::cast::<ICoreWebView2_13>(&webview)
+            && let Ok(webview13) = windows062::core::Interface::cast::<ICoreWebView2_13>(&webview)
             && let Ok(profile) = webview13.Profile()
         {
             let _ = profile.SetPreferredColorScheme(match theme {
@@ -598,7 +600,7 @@ fn create_environment(user_data: &Path) -> Result<ICoreWebView2Environment> {
         }),
         Box::new(move |result, environment| {
             result?;
-            tx.send(environment.ok_or_else(|| windows::core::Error::from(E_POINTER)))
+            tx.send(environment.ok_or_else(|| windows062::core::Error::from(E_POINTER)))
                 .expect("receiver alive");
             Ok(())
         }),
@@ -624,7 +626,7 @@ fn create_controller(
         }),
         Box::new(move |result, controller| {
             result?;
-            tx.send(controller.ok_or_else(|| windows::core::Error::from(E_POINTER)))
+            tx.send(controller.ok_or_else(|| windows062::core::Error::from(E_POINTER)))
                 .expect("receiver alive");
             Ok(())
         }),
@@ -645,7 +647,7 @@ const MAX_ATTACHED: u32 = 1024;
 /// refuses as "an item that is not a file". Needs a runtime with `ICoreWebView2WebMessageReceivedEventArgs2`;
 /// an older one gives none.
 fn attached_files(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Vec<PathBuf> {
-    use windows::core::Interface;
+    use windows062::core::Interface;
     let Ok(args) = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>() else {
         return Vec::new();
     };
