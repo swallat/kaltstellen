@@ -56,14 +56,29 @@ under your account. The helper is a small Windows service with administrator
 rights (one UAC prompt to install, under Settings, Background helper). It adds:
 
 - **Programs that run as administrator:** freeze, resume or end elevated programs.
-- **Windows services:** a profile can stop and start services.
-- **New programs while a profile is active:** they are noticed, offered or handled without a click.
+- **Windows services:** a profile can stop and start services (`[[profile.service]]`).
+- **New programs while a profile is active:** they are noticed and shown; with `watch = true` in the profile, programs it stops or freezes are handled again.
 - **Network use per program** in the window.
 
-The window and tray stay unelevated. The helper only acts on entries on an
-allow list that only administrators can change, never on core Windows programs
-or security software, and sees only program names, folders and traffic volume.
-Nothing is stored on disk. See [docs/design-optional-helper.md](docs/design-optional-helper.md).
+After installing, only observing (new programs, network use) is on. Elevated
+programs and services stay off until an administrator switches the role on
+and allows each program or service, from an elevated prompt (each asks for
+UAC):
+
+```
+kaltstellen helper act on
+kaltstellen helper allow add C:\Tools\tool.exe
+kaltstellen helper services on
+kaltstellen helper allow add-service Spooler
+kaltstellen helper allow list
+```
+
+The window and tray stay unelevated. The helper only acts on entries on that
+allow list, never on core Windows programs or essential services such as
+Windows Defender and the firewall, and sees only program names, folders and
+traffic volume, kept in memory. On disk it writes only its settings, a short
+log and the list of programs it froze. See
+[docs/design-optional-helper.md](docs/design-optional-helper.md).
 
 ## Using it
 
