@@ -717,10 +717,13 @@ async function entrySet(keys, change) {
     const why = hook
       ? 'may hold a global keyboard or mouse hook; while it is frozen, mouse or keyboard input can lag. Stopping it is safer.'
       : 'on the warn list (remote access, drivers, security or developer tools).';
-    const text = needs.length === 1
-      ? `${needs[0].exe} ${hook ? why : `is ${why}`} Let kaltstellen ${verb} it?`
-      : `${needs.map((e) => e.exe).join(', ')} ${hook ? `may hold global input hooks; frozen, input can lag.` : `are ${why}`} Let kaltstellen ${verb} them?`;
-    if (await confirmDialog(hook ? 'Input hook' : 'Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
+    const mixed = !hook && needs.some((e) => e.protection !== 'warn');
+    const text = mixed
+      ? `${needs.map((e) => e.exe).join(', ')}: some are on the warn list (remote access, drivers, security or developer tools), some may hold a global input hook (frozen, input can lag). Let kaltstellen ${verb} them?`
+      : needs.length === 1
+        ? `${needs[0].exe} ${hook ? why : `is ${why}`} Let kaltstellen ${verb} it?`
+        : `${needs.map((e) => e.exe).join(', ')} ${hook ? `may hold global input hooks; frozen, input can lag.` : `are ${why}`} Let kaltstellen ${verb} them?`;
+    if (await confirmDialog(hook ? 'Input hook' : mixed ? 'Warn list and input hook' : 'Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
   }
   for (const e0 of todo) {
     const key = entryKey(e0);
@@ -1447,7 +1450,7 @@ function snapRenderKinds() {
     ...lines.map((kind) => el('div', { class: 'kind-line' },
       el('span', { class: 'kind-name' }, el('strong', { text: kind.id === 'unknown' ? `Unknown kind (${kind.rows.length})` : `All ${kind.plural} (${kind.rows.length})` }),
         el('span', { class: 'hint', text: kind.rows.map((r) => r.exe).join(', ') }),
-        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list, input hook or higher integrity).` }) : null),
+        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list, higher integrity) or for Freeze (input hook).` }) : null),
       el('span', { class: 'seg', role: 'group', 'aria-label': `Choice for all ${kind.plural}` },
         ...snapshotChoices.map(([value, label]) => el('button', {
           type: 'button', 'data-a': value, 'aria-label': `${label}, all ${kind.plural}`, text: snapShort[value],
@@ -1715,7 +1718,7 @@ $('snapshot-suggestions').addEventListener('click', () => {
   // Only rows that have a suggestion and no choice yet; a suggestion is
   // a pre-selected choice, never an entry the owner did not see.
   for (const row of snapRows()) {
-    if (!row.suggestion || row.protection !== 'none' || !snapShown(row)) continue;
+    if (!row.suggestion || row.protection !== 'none' || row.input_hook || !snapShown(row)) continue;
     const key = snapKey(row);
     const now = snap.choices.get(key);
     if (now && now.action !== 'none') continue;
