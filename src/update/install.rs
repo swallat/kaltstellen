@@ -149,12 +149,8 @@ fn writable(files: &Files) -> Result<()> {
 }
 
 /// Downloads the executable of `release` for `arch` and checks it against
-/// `checksums.txt` of the same release, which must be signed by one of the
-/// built-in keys (none listed: not checked, spec UP1 "Signature").
-pub fn download(fetch: &dyn Fetch, release: &Release, arch: &str) -> Result<Vec<u8>> {
-    download_with(fetch, release, arch, &signature::trusted_keys())
-}
-
+/// `checksums.txt` of the same release, which must be signed by one of
+/// `keys` (none: not checked, spec UP1 "Signature").
 fn download_with(
     fetch: &dyn Fetch,
     release: &Release,
@@ -219,12 +215,34 @@ pub fn install(
     session: &mut dyn Session,
     say: &mut dyn FnMut(String),
 ) -> Result<Installed> {
+    // A development build installs only from a source the environment names
+    // (a test server, a mirror) and never from the real one, so it has
+    // nothing to check against; a release build always checks.
+    let keys = if super::RELEASE_BUILD {
+        signature::trusted_keys()
+    } else {
+        Vec::new()
+    };
+    install_with(fetch, release, arch, exe, session, say, &keys)
+}
+
+/// [`install`] with the keys the checksums must be signed by (the tests
+/// install unsigned releases with none).
+fn install_with(
+    fetch: &dyn Fetch,
+    release: &Release,
+    arch: &str,
+    exe: &Path,
+    session: &mut dyn Session,
+    say: &mut dyn FnMut(String),
+    keys: &[&str],
+) -> Result<Installed> {
     let files = Files::for_exe(exe);
     clean_up(&files);
     writable(&files)?;
 
     say(format!("downloading version {} …", release.version));
-    let binary = download(fetch, release, arch)?;
+    let binary = download_with(fetch, release, arch, keys)?;
     say("checksum ok".to_owned());
 
     // Stage and see that it starts at all, before anything else changes.
@@ -490,9 +508,15 @@ mod tests {
 
     fn run(w: &World, session: &mut Recorder) -> Result<Installed> {
         let mut lines = Vec::new();
-        install(&w.fake, &w.release, "x86_64", &w.exe, session, &mut |l| {
-            lines.push(l)
-        })
+        install_with(
+            &w.fake,
+            &w.release,
+            "x86_64",
+            &w.exe,
+            session,
+            &mut |l| lines.push(l),
+            &[],
+        )
     }
 
     #[test]
@@ -539,13 +563,14 @@ mod tests {
         );
         let w = world(NEW, NEW);
         let mut session = recorder(true);
-        let err = install(
+        let err = install_with(
             &w.fake,
             &w.release,
             "aarch64",
             &w.exe,
             &mut session,
             &mut |_| {},
+            &[],
         )
         .unwrap_err();
         assert_eq!(err.code, Code::UpdateRelease);
