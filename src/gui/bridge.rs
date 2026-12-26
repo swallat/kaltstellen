@@ -784,6 +784,11 @@ pub struct Bridge<H: Host> {
     /// M5: the open errors of the last switch as the tray reported them
     /// at the last refresh (`get_state`, the end of a switch).
     last_switch: Option<LastSwitch>,
+    /// M7: names (lower case) of the programs running at the last refresh
+    /// and the entries the state file records as frozen; read with the
+    /// markers (`get_state`, the end of a switch), not with every reply.
+    running_names: std::collections::HashSet<String>,
+    frozen: Vec<(String, Option<String>)>,
     /// U4: whether the running tray had automatic switching paused at the
     /// last refresh; `None` without a tray or while it has no triggers
     /// (then `settings.json` is shown).
@@ -811,6 +816,8 @@ impl<H: Host> Bridge<H> {
             helper_checking: false,
             snapshot: None,
             last_switch: None,
+            running_names: std::collections::HashSet::new(),
+            frozen: Vec::new(),
             tray_paused: None,
             held_back: None,
             dropped: Vec::new(),
@@ -825,14 +832,6 @@ impl<H: Host> Bridge<H> {
     pub fn state(&self) -> StateView {
         let active = self.host.active_profile();
         let config = self.document.config();
-        // M7: read once per state, as the failure markers are.
-        let running: std::collections::HashSet<String> = self
-            .host
-            .running()
-            .into_iter()
-            .map(|c| c.exe.to_lowercase())
-            .collect();
-        let frozen = self.host.frozen_entries();
         StateView {
             config_file: self.document.path().display().to_string(),
             default_action: action_name(config.settings.default_action),
@@ -858,8 +857,12 @@ impl<H: Host> Bridge<H> {
                                 app.path.as_deref(),
                             );
                             let path = app.path.as_ref().map(|p| p.to_string_lossy());
-                            let state =
-                                model::program_state(&app.exe, path.as_deref(), &running, &frozen);
+                            let state = model::program_state(
+                                &app.exe,
+                                path.as_deref(),
+                                &self.running_names,
+                                &self.frozen,
+                            );
                             entry_view(app, errors, state)
                         })
                         .collect(),
@@ -1804,6 +1807,14 @@ impl<H: Host> Bridge<H> {
     /// tray that did not answer in time leaves the last known ones. U4:
     /// the same for automatic switching.
     fn refresh_tray(&mut self) {
+        // M7: the same moments as the markers (no timer, no watcher).
+        self.running_names = self
+            .host
+            .running()
+            .into_iter()
+            .map(|c| c.exe.to_lowercase())
+            .collect();
+        self.frozen = self.host.frozen_entries();
         if let Ok(status) = self.host.tray_status() {
             self.tray_paused = status
                 .as_ref()

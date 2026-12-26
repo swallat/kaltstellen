@@ -1,4 +1,4 @@
-// T35, T36: the filter of the programs table (M7). Run: node --test "ui/test/*.test.mjs"
+// T35, T36: the filter of the programs table (M7). Run: node --test ui/test/filter.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyFilter, matches, filterEntries, chipCounts, keepShown, visibleChips, GROUPS } from '../js/filter.js';

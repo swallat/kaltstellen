@@ -921,7 +921,7 @@ async function entryRemove(keys) {
     $('entries-undo-text').textContent = removed.length === 1 ? `${removed[0].exe} removed from "${name}".` : `${removed.length} programs removed from "${name}".`;
     $('entries-undo').hidden = false;
     undoTimer = setTimeout(clearUndo, 10000);
-    renderEntryBulk(current());
+    renderEntryBulk(shownEntries(current()).length);
     // The list got shorter: keep the keyboard where it was.
     const rows = [...$('entries').tBodies[0].rows];
     if (rows.length) rows[Math.min(rows.length - 1, Math.max(0, entryRemovedAt(profile, removed[0])))].focus({ preventScroll: true });
