@@ -1358,7 +1358,7 @@ impl<H: Host> Bridge<H> {
                     return Err(format!("at most {MAX_DROPPED} files at once"));
                 }
                 let mut files = Vec::new();
-                let mut refused = Vec::new();
+                let mut refused = Vec::<String>::new();
                 for path in dropped {
                     match model::check_dropped(&path, MAX_TEXT) {
                         Ok(found) => files.push(json!({
