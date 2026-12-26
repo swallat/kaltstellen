@@ -142,9 +142,16 @@ fn check_dropped_with(
                 "shortcut {name} has no program file as its target (an app from the Microsoft Store or a folder); add the app's .exe from the running programs instead"
             ));
         }
-        let shown = target.path.to_string_lossy().into_owned();
+        // The target text comes from the file: shown only when it is short
+        // and clean, so the refusal passes the text check of `drop_done`.
+        let shown = target.path.to_string_lossy();
+        let shown = if shown.chars().count() <= 200 && !shown.chars().any(char::is_control) {
+            format!(" points to {shown}")
+        } else {
+            " has an unusable target".to_owned()
+        };
         let exe = check_exe_file(&target.path, max_text)
-            .map_err(|why| format!("shortcut {name} points to {shown}: {why}"))?;
+            .map_err(|why| format!("shortcut {name}{shown}: {why}"))?;
         return Ok(Dropped {
             exe,
             path: target.path,
@@ -472,6 +479,12 @@ mod tests {
             check_dropped_with(Path::new("\\\\server\\s\\x.lnk"), 4096, &to(&exe))
                 .unwrap_err()
                 .contains("not on a local disk")
+        );
+        // A target with control characters is not echoed in the refusal.
+        let why = run(&to(Path::new("C:\\a\u{7}b.exe"))).unwrap_err();
+        assert!(
+            why.contains("unusable target") && !why.contains('\u{7}'),
+            "{why}"
         );
         // An internet shortcut is named as such.
         let why = check_dropped_with(&url, 4096, &to(&exe)).unwrap_err();

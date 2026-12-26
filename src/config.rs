@@ -43,6 +43,9 @@ pub struct Settings {
     /// L13: the hotkey that switches to `neutral` at once. `None` when the
     /// file turns it off with `""`.
     pub neutral_hotkey: Option<Hotkey>,
+    /// P10: executable names the owner marks as holding a global input hook,
+    /// in addition to the list shipped with the tool.
+    pub input_hook_programs: Vec<String>,
 }
 
 /// L13: the default of `neutral_hotkey`.
@@ -56,6 +59,7 @@ impl Default for Settings {
             stop_timeout_s: 8,
             minimize_before_suspend: true,
             neutral_hotkey: Hotkey::parse(DEFAULT_NEUTRAL_HOTKEY).ok(),
+            input_hook_programs: Vec::new(),
         }
     }
 }
@@ -367,6 +371,7 @@ struct RawSettings {
     stop_timeout_s: Option<u32>,
     minimize_before_suspend: Option<bool>,
     neutral_hotkey: Option<Spanned<String>>,
+    input_hook_programs: Option<Vec<Spanned<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -444,6 +449,22 @@ impl Check<'_> {
                     );
                 } else {
                     settings.default_action = *action.get_ref();
+                }
+            }
+            // P10: names only, no folders.
+            for name in raw.input_hook_programs.into_iter().flatten() {
+                let text = name.get_ref().trim();
+                if text.is_empty() || text.contains(['\\', '/', ':']) {
+                    self.error(
+                        &name.span(),
+                        format!("input_hook_programs takes executable names, not \"{text}\""),
+                    );
+                } else if !settings
+                    .input_hook_programs
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(text))
+                {
+                    settings.input_hook_programs.push(text.to_owned());
                 }
             }
             settings.trim = raw.trim.unwrap_or(settings.trim);
@@ -1295,6 +1316,21 @@ name = "a"
         assert_eq!(rejected.code, Code::ConfigInvalid);
         let lines: Vec<_> = rejected.issues.iter().map(|i| i.line.unwrap()).collect();
         assert_eq!(lines, vec![2, 5, 7]);
+    }
+
+    #[test]
+    fn p10_input_hook_programs_setting() {
+        let l =
+            ok("[settings]\ninput_hook_programs = [\"MyTool.exe\", \"mytool.EXE\", \"other\"]\n");
+        assert_eq!(
+            l.config.settings.input_hook_programs,
+            ["MyTool.exe", "other"]
+        );
+        assert!(ok("").config.settings.input_hook_programs.is_empty());
+        let (_, message) = rejected("[settings]\ninput_hook_programs = [\"C:\\\\x\\\\a.exe\"]\n");
+        assert!(message.contains("input_hook_programs"), "{message}");
+        let (_, message) = rejected("[settings]\ninput_hook_programs = [\"\"]\n");
+        assert!(message.contains("input_hook_programs"), "{message}");
     }
 
     #[test]

@@ -1744,6 +1744,22 @@ fn check_config(file: Option<PathBuf>) -> u8 {
                             category.description()
                         );
                     }
+                    // P10: the program's own name only; its children are not
+                    // known before it runs (the switch checks the tree).
+                    if matches!(app.action, config::AppAction::Suspend { .. })
+                        && !app.confirmed
+                        && let Some(owner) = protection::input_hook_owner(
+                            [app.exe.as_str()],
+                            &loaded.config.settings.input_hook_programs,
+                        )
+                    {
+                        eprintln!(
+                            "{}: warning: profile \"{}\": {} may hold a global input hook ({owner}); frozen, mouse or keyboard input can lag; it is skipped unless its entry has confirmed = true (or --force); consider stop",
+                            file.display(),
+                            profile.name,
+                            app.exe
+                        );
+                    }
                 }
             }
             println!("{}: ok", file.display());

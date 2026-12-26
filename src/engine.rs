@@ -504,6 +504,40 @@ impl Run<'_> {
         }
     }
 
+    /// P10: a `suspend` of a program with a global input hook needs the same
+    /// confirmation as the warn list. The program is checked as a tree: the
+    /// hook can sit in a child with another name.
+    fn hook_confirmed(&mut self, app: &App, tree: &[ProcessInfo]) -> bool {
+        if self.options.force || app.confirmed {
+            return true;
+        }
+        let names = std::iter::once(app.exe.as_str()).chain(tree.iter().map(|p| p.name.as_str()));
+        let Some(owner) = protection::input_hook_owner(names, &self.settings.input_hook_programs)
+        else {
+            return true;
+        };
+        self.report.failed(
+            Error::new(
+                Code::InputHookUnconfirmed,
+                format!(
+                    "may hold a global input hook ({owner}); frozen, mouse or keyboard input can lag for as long as it stays frozen; set confirmed = true in its entry or use --force, or use stop"
+                ),
+            )
+            .program(&app.exe)
+            .step(Step::Suspend),
+        );
+        if self.dry {
+            self.planned(
+                Step::Suspend,
+                &app.exe,
+                Outcome::Problem,
+                "would freeze a program with an input hook, not confirmed: skipped",
+                &[],
+            );
+        }
+        false
+    }
+
     /// A7: the processes of an entry at this moment.
     fn resolve(&mut self, snapshot: &Snapshot, app: &App, step: Step) -> Vec<ProcessInfo> {
         match &app.path {
@@ -727,8 +761,13 @@ impl Run<'_> {
                 if !self.confirmed(app, Step::Suspend) {
                     continue;
                 }
-                let processes: Vec<ProcessInfo> = self
-                    .resolve(&snapshot, app, Step::Suspend)
+                let tree = self.resolve(&snapshot, app, Step::Suspend);
+                // P10: checked on the whole tree, also in the second pass
+                // (a child that appeared meanwhile); reported once.
+                if !self.hook_confirmed(app, &tree) {
+                    continue;
+                }
+                let processes: Vec<ProcessInfo> = tree
                     .into_iter()
                     // W5: a process is suspended at most once.
                     .filter(|p| !self.is_recorded(p))

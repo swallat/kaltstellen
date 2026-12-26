@@ -13,6 +13,10 @@ trim = true                     # move a frozen program's memory out of RAM
 stop_timeout_s = 8              # how long a program gets to close before on_timeout applies
 minimize_before_suspend = true  # avoids "not responding" ghost windows
 neutral_hotkey = "Ctrl+Shift+Alt+F11"  # emergency exit: back to neutral at once; "" turns it off
+# Programs that hold a global keyboard or mouse hook make input lag while they are frozen.
+# kaltstellen ships a list (Microsoft Copilot, PowerToys, AutoHotkey, mouse vendor software, ...);
+# add your own names here. Freezing such a program needs confirmed = true in its entry; prefer stop.
+# input_hook_programs = ["mytool.exe"]
 
 [[profile]]
 name = "focus"
