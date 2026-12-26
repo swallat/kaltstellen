@@ -512,22 +512,20 @@ impl Check<'_> {
             });
         }
         // L13: the default key yields to a profile that uses it.
-        if default_neutral_hotkey {
-            if let Some(key) = settings.neutral_hotkey {
-                if let Some(owner) = profiles
-                    .iter()
-                    .find(|p| p.hotkey == Some(key))
-                    .map(|p| p.name.clone())
-                {
-                    self.warnings.push(Issue {
-                        line: None,
-                        message: format!(
-                            "the default neutral_hotkey {key} is not registered: profile \"{owner}\" uses it"
-                        ),
-                    });
-                    settings.neutral_hotkey = None;
-                }
-            }
+        if default_neutral_hotkey
+            && let Some(key) = settings.neutral_hotkey
+            && let Some(owner) = profiles
+                .iter()
+                .find(|p| p.hotkey == Some(key))
+                .map(|p| p.name.clone())
+        {
+            self.warnings.push(Issue {
+                line: None,
+                message: format!(
+                    "the default neutral_hotkey {key} is not registered: profile \"{owner}\" uses it"
+                ),
+            });
+            settings.neutral_hotkey = None;
         }
         Config { settings, profiles }
     }
