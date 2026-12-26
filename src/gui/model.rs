@@ -3,7 +3,7 @@
 //! switch.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -12,6 +12,7 @@ use crate::exit;
 use crate::process::ProcessInfo;
 use crate::protection::{self, Protection};
 use crate::tray::protocol::LastSwitch;
+use crate::win32::shortcut::Target;
 
 /// A running program that can be added (M2).
 #[derive(Debug, Clone, PartialEq)]
@@ -100,16 +101,69 @@ pub fn check_add(exe: &str) -> AddCheck {
     }
 }
 
+/// A dropped file that can be added: the program's name and full path.
+/// For a shortcut these are the target's, not the shortcut's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dropped {
+    pub exe: String,
+    pub path: PathBuf,
+}
+
 /// M2: checks a file dropped onto the window. The path comes from WebView2
 /// (the file the user dropped), but is untrusted like every other input of
 /// the page: it must be a full path to an existing `.exe` file on a fixed
-/// local disk. Returns the executable name, or why the file is refused.
-/// `[assumed]`: like icons (M2), only fixed local disks; that is checked
-/// before the file system is asked anything, so a share, a mapped or
-/// removable drive or a device path (`\\?\`, `\\.\`) causes no I/O. An
-/// empty path is what the host gives for an attached object that is not a
-/// file.
-pub fn check_dropped(path: &Path, max_text: usize) -> Result<String, String> {
+/// local disk, or a shortcut (`.lnk`) whose target is one `[decided]`
+/// (owner, 2026-12-26: a shortcut is resolved to its target). Returns the
+/// program, or why the file is refused. `[assumed]`: like icons (M2), only
+/// fixed local disks; that is checked before the file system is asked
+/// anything, so a share, a mapped or removable drive or a device path
+/// (`\\?\`, `\\.\`) causes no I/O, for the shortcut and for its target.
+/// An empty path is what the host gives for an attached object that is not
+/// a file.
+pub fn check_dropped(path: &Path, max_text: usize) -> Result<Dropped, String> {
+    check_dropped_with(path, max_text, &crate::win32::shortcut::read)
+}
+
+/// [`check_dropped`] with the shortcut reader given (tests use a fake).
+fn check_dropped_with(
+    path: &Path,
+    max_text: usize,
+    read_shortcut: &dyn Fn(&Path) -> Result<Target, String>,
+) -> Result<Dropped, String> {
+    let name = check_path(path, max_text)?;
+    let ext = path.extension().and_then(|e| e.to_str());
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        if !path.is_file() {
+            return Err(format!("{name} cannot be found"));
+        }
+        let target = read_shortcut(path).map_err(|why| format!("shortcut {name}: {why}"))?;
+        if target.path.as_os_str().is_empty() {
+            return Err(format!(
+                "shortcut {name} has no program file as its target (an app from the Microsoft Store or a folder); add the app's .exe from the running programs instead"
+            ));
+        }
+        let shown = target.path.to_string_lossy().into_owned();
+        let exe = check_exe_file(&target.path, max_text)
+            .map_err(|why| format!("shortcut {name} points to {shown}: {why}"))?;
+        return Ok(Dropped {
+            exe,
+            path: target.path,
+        });
+    }
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("url")) {
+        return Err(format!(
+            "{name} is an internet shortcut, not a program; drop the program's .exe file or a shortcut to it"
+        ));
+    }
+    let exe = check_exe_file(path, max_text)?;
+    Ok(Dropped {
+        exe,
+        path: path.to_path_buf(),
+    })
+}
+
+/// The shared first checks: text, full path, local disk. Returns the file name.
+fn check_path(path: &Path, max_text: usize) -> Result<String, String> {
     if path.as_os_str().is_empty() {
         return Err("an item that is not a file was dropped".to_owned());
     }
@@ -130,6 +184,12 @@ pub fn check_dropped(path: &Path, max_text: usize) -> Result<String, String> {
             "{name} is not on a local disk (network, removable and device paths are refused); copy it to a local folder first"
         ));
     }
+    Ok(name)
+}
+
+/// An existing `.exe` file (not a folder) with a clean full local path.
+fn check_exe_file(path: &Path, max_text: usize) -> Result<String, String> {
+    let name = check_path(path, max_text)?;
     if path.is_dir() {
         return Err(format!(
             "{name} is a folder; drop the program's .exe file instead"
@@ -310,14 +370,20 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let link = dir.path().join("tool.lnk");
         std::fs::write(&link, b"L").unwrap();
-        assert_eq!(check_dropped(&exe, 4096), Ok("Tool.EXE".to_owned()));
+        assert_eq!(
+            check_dropped(&exe, 4096),
+            Ok(Dropped {
+                exe: "Tool.EXE".to_owned(),
+                path: exe.clone()
+            })
+        );
         let refused = |path: &Path| check_dropped(path, 4096).unwrap_err();
         assert!(
             refused(&text).contains("not a program"),
             "{}",
             refused(&text)
         );
-        assert!(refused(&link).contains("not a program"));
+        assert!(refused(&link).contains("not a valid shortcut"));
         assert!(refused(&folder).contains("is a folder"));
         assert!(refused(&dir.path().join("gone.exe")).contains("cannot be found"));
         assert!(refused(Path::new("tool.exe")).contains("no full path"));
@@ -336,6 +402,80 @@ mod tests {
         let control = dir.path().join("a\u{7}b.exe");
         assert!(refused(&control).contains("control"));
         assert!(check_dropped(&exe, 10).is_err(), "too long");
+    }
+
+    #[test]
+    fn m2_a_shortcut_is_resolved_to_its_target_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Real.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let text = dir.path().join("notes.txt");
+        std::fs::write(&text, b"x").unwrap();
+        let folder = dir.path().join("Folder");
+        std::fs::create_dir(&folder).unwrap();
+        let lnk = dir.path().join("Start.LNK");
+        std::fs::write(&lnk, b"L").unwrap();
+        let url = dir.path().join("Site.url");
+        std::fs::write(&url, b"[InternetShortcut]").unwrap();
+        let to = |path: &Path| {
+            let path = path.to_path_buf();
+            move |_: &Path| {
+                Ok(Target {
+                    path: path.clone(),
+                    arguments: String::new(),
+                    working_dir: PathBuf::new(),
+                })
+            }
+        };
+        let run =
+            |read: &dyn Fn(&Path) -> Result<Target, String>| check_dropped_with(&lnk, 4096, read);
+        assert_eq!(
+            run(&to(&exe)),
+            Ok(Dropped {
+                exe: "Real.exe".to_owned(),
+                path: exe.clone()
+            })
+        );
+        let why = run(&to(&text)).unwrap_err();
+        assert!(
+            why.contains("Start.LNK points to") && why.contains("not a program"),
+            "{why}"
+        );
+        assert!(run(&to(&folder)).unwrap_err().contains("is a folder"));
+        assert!(
+            run(&to(&dir.path().join("gone.exe")))
+                .unwrap_err()
+                .contains("cannot be found")
+        );
+        assert!(
+            run(&to(Path::new("\\\\server\\share\\a.exe")))
+                .unwrap_err()
+                .contains("not on a local disk")
+        );
+        assert!(
+            run(&to(Path::new("")))
+                .unwrap_err()
+                .contains("no program file")
+        );
+        assert!(
+            run(&|_: &Path| Err("it is not a valid shortcut".to_owned()))
+                .unwrap_err()
+                .contains("shortcut Start.LNK: it is not a valid shortcut")
+        );
+        // A broken shortcut file that is gone, and a shortcut on a share.
+        assert!(
+            check_dropped_with(&dir.path().join("x.lnk"), 4096, &to(&exe))
+                .unwrap_err()
+                .contains("cannot be found")
+        );
+        assert!(
+            check_dropped_with(Path::new("\\\\server\\s\\x.lnk"), 4096, &to(&exe))
+                .unwrap_err()
+                .contains("not on a local disk")
+        );
+        // An internet shortcut is named as such.
+        let why = check_dropped_with(&url, 4096, &to(&exe)).unwrap_err();
+        assert!(why.contains("internet shortcut"), "{why}");
     }
 
     #[test]

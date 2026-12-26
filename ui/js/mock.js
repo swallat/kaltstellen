@@ -262,7 +262,12 @@ function handle(message) {
       const files = [];
       const refused = [];
       for (const name of names) {
-        if (/\.exe$/i.test(name)) files.push({ exe: name, path: `C:\\Dropped\\${name}`, protection: protectionOf(name) });
+        if (/\.lnk$/i.test(name)) {
+          // A shortcut counts as its target (the mock makes one up).
+          const exe = name.replace(/\.lnk$/i, '.exe');
+          files.push({ exe, path: `C:\\Dropped\\${exe}`, protection: protectionOf(exe) });
+        } else if (/\.url$/i.test(name)) refused.push(`${name} is an internet shortcut, not a program; drop the program's .exe file or a shortcut to it`);
+        else if (/\.exe$/i.test(name)) files.push({ exe: name, path: `C:\\Dropped\\${name}`, protection: protectionOf(name) });
         else refused.push(`${name} is not a program (.exe)`);
       }
       return { ok: true, data: { files, refused } };

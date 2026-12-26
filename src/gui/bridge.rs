@@ -1367,7 +1367,8 @@ impl<H: Host> Bridge<H> {
                 Ok(Some(picked.unwrap_or(Value::Null)))
             }
             Request::DropFiles => {
-                // M2: like `pick_executable` for each file; the page then
+                // M2: like `pick_executable` for each file (a shortcut counts as its
+                // target); the page then
                 // adds them with `add_entry`, which checks everything again.
                 let dropped = std::mem::take(&mut self.dropped);
                 if dropped.is_empty() {
@@ -1380,10 +1381,10 @@ impl<H: Host> Bridge<H> {
                 let mut refused = Vec::new();
                 for path in dropped {
                     match model::check_dropped(&path, MAX_TEXT) {
-                        Ok(exe) => files.push(json!({
-                            "path": path.to_string_lossy(),
-                            "protection": protection_name(&exe),
-                            "exe": exe,
+                        Ok(found) => files.push(json!({
+                            "path": found.path.to_string_lossy(),
+                            "protection": protection_name(&found.exe),
+                            "exe": found.exe,
                         })),
                         Err(reason) => refused.push(reason),
                     }

@@ -20,6 +20,7 @@ pub mod net;
 pub mod pipe;
 pub mod registry;
 pub mod service;
+pub mod shortcut;
 pub mod tray;
 pub mod webview;
 
