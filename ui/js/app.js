@@ -139,7 +139,7 @@ function renderUpdate() {
 
 /** M4: the optional background helper (service state, asked on demand). */
 const HELPER_STATES = {
-  not_installed: ['Not installed', 'Not installed. Everything works without it.'],
+  not_installed: ['Not installed', 'Not installed. Programs of your own account work as before; elevated programs, services, new-program detection and network use are unavailable.'],
   stopped: ['Stopped', 'Installed, but the service is stopped.'],
   starting: ['Starting', 'The service is starting.'],
   running: ['Running', 'Installed and running.'],

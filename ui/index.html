@@ -278,9 +278,22 @@
           <section class="group" id="helper" aria-labelledby="g-helper">
             <header>
               <h3 id="g-helper">Background helper</h3>
-              <p>Optional. kaltstellen works completely without it, also as a portable copy. Installing it needs administrator rights once; the window itself stays unelevated.</p>
+              <p>Optional. A small Windows service with administrator rights. It lets kaltstellen do what your own account cannot. Without it kaltstellen stays fully usable, also as a portable copy, for programs that run under your account.</p>
             </header>
             <div class="rows">
+              <div class="row">
+                <div><p class="label">What it adds</p>
+                  <ul class="hint" id="helper-benefits">
+                    <li><strong>Programs that run as administrator.</strong> Freeze, resume or end programs that were started elevated. Without it, kaltstellen cannot touch them.</li>
+                    <li><strong>Windows services.</strong> A profile can stop services (for example Spooler) and start them again when you switch back. Without it, service steps are reported as not done.</li>
+                    <li><strong>New programs while a profile is active.</strong> Notices a program that starts after you applied a profile and, if you want, points at it or applies the entry's action without a click. Without it, kaltstellen only looks when you switch.</li>
+                    <li><strong>Network use per program.</strong> Shows how much each program sends and receives. Without it, the network figures are not shown.</li>
+                  </ul></div>
+              </div>
+              <div class="row">
+                <div><p class="label">Security</p>
+                  <p class="hint">Installing asks for administrator rights once (UAC). The window and tray stay unelevated. The helper only acts on programs and services on a list that only administrators can change, and never on core Windows programs or security software. It sees program names, folders and traffic volume, not addresses, content or window titles, and stores nothing on disk. It runs from a protected copy in Program Files; use Update after a new kaltstellen version. Remove deletes it again.</p></div>
+              </div>
               <div class="row">
                 <div><p class="label">Helper service <span class="status-pill" id="helper-pill"></span></p>
                   <p class="hint" id="helper-state" aria-live="polite"></p>
