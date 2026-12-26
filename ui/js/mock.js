@@ -27,6 +27,9 @@ const state = {
   default_trim: true,
   stop_timeout_s: 8,
   minimize_before_suspend: true,
+  neutral_hotkey: 'Ctrl+Shift+Alt+F11',
+  neutral_hotkey_written: false,
+  neutral_hotkey_default: 'Ctrl+Shift+Alt+F11',
   locations: {
     settings_file: 'C:\\Users\\you\\AppData\\Roaming\\kaltstellen\\settings.json',
     data_dir: 'C:\\Users\\you\\AppData\\Local\\kaltstellen',
@@ -234,6 +237,13 @@ function handle(message) {
         trim: e.action === 'suspend' ? (e.trim ?? true) : null, confirmed: !!e.confirmed,
       });
       state.status = `${e.exe} in "${profile.name}" changed; saved.`;
+      return { ok: true };
+    }
+    case 'move_entry': {
+      if (!profile || !profile.entries[m.from]) return fail('no such entry');
+      const [moved] = profile.entries.splice(m.from, 1);
+      profile.entries.splice(Math.min(m.to, profile.entries.length), 0, moved);
+      state.status = `Entry of "${profile.name}" moved; saved.`;
       return { ok: true };
     }
     case 'remove_entry': {
@@ -452,6 +462,25 @@ function handle(message) {
       state.update.mode = m.mode;
       state.status = `Update mode ${m.mode}.`;
       if (m.mode !== 'off' && !state.update.checking) check();
+      return { ok: true };
+    }
+    case 'set_neutral_hotkey': {
+      if (m.hotkey === null) {
+        state.neutral_hotkey = state.neutral_hotkey_default;
+        state.neutral_hotkey_written = false;
+        state.status = 'Emergency hotkey set back to the default; saved.';
+        return { ok: true };
+      }
+      const hotkey = String(m.hotkey).trim();
+      if (hotkey && !/^((Ctrl|Alt|Shift|Win)\+)*([A-Z0-9]|F([1-9]|1[0-9]|2[0-4]))$/i.test(hotkey)) {
+        return fail(`KS205: unknown key in hotkey "${hotkey}"`);
+      }
+      if (hotkey && state.profiles.some((p) => (p.hotkey || '').toLowerCase() === hotkey.toLowerCase())) {
+        return fail(`KS205: hotkey ${hotkey} is already used by a profile`);
+      }
+      state.neutral_hotkey = hotkey || null;
+      state.neutral_hotkey_written = true;
+      state.status = hotkey ? `Emergency hotkey set to ${hotkey}; saved.` : 'Emergency hotkey turned off; saved.';
       return { ok: true };
     }
     case 'set_defaults': {
