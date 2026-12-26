@@ -135,6 +135,17 @@ impl Document {
         &mut self,
         change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
     ) -> Result<(), Error> {
+        self.edit_with(change, false)
+    }
+
+    /// [`edit`](Self::edit); `default_may_yield` accepts the warning that
+    /// the default `neutral_hotkey` gives way to a profile (L13), which is
+    /// the expected result of taking the key out of the file.
+    fn edit_with(
+        &mut self,
+        change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
+        default_may_yield: bool,
+    ) -> Result<(), Error> {
         let mut doc = self.doc.clone();
         change(&mut doc).map_err(error)?;
         let text = doc.to_string();
@@ -147,6 +158,9 @@ impl Document {
                 let new: Vec<&String> = warnings
                     .iter()
                     .filter(|w| !self.warnings.contains(w))
+                    .filter(|w| {
+                        !(default_may_yield && w.starts_with("the default neutral_hotkey "))
+                    })
                     .collect();
                 if !new.is_empty() {
                     let new: Vec<&str> = new.iter().map(|w| w.as_str()).collect();
@@ -282,6 +296,29 @@ impl Document {
         })
     }
 
+    /// Moves the entry `from` to place `to` (both 0-based, `to` is clipped
+    /// to the end). Comments and spacing stay with their entry.
+    pub fn move_entry(&mut self, profile: &str, from: usize, to: usize) -> Result<(), Error> {
+        self.edit(|doc| {
+            let table = profile_mut(doc, profile)?;
+            let apps = apps_mut(table)?;
+            let len = apps.len();
+            if from >= len {
+                return Err(format!("profile \"{profile}\" has no entry {}", from + 1));
+            }
+            let mut items: Vec<Table> = (0..len).map(|_| apps.remove(0)).collect();
+            let item = items.remove(from);
+            items.insert(to.min(items.len()), item);
+            for mut item in items {
+                // Parsed tables keep the place they had in the file and
+                // would be written in the old order again.
+                item.set_position(None);
+                apps.push(item);
+            }
+            Ok(())
+        })
+    }
+
     pub fn remove_entry(&mut self, profile: &str, index: usize) -> Result<(), Error> {
         self.edit(|doc| {
             let table = profile_mut(doc, profile)?;
@@ -363,20 +400,7 @@ impl Document {
     pub fn set_defaults(&mut self, defaults: &Defaults) -> Result<(), Error> {
         self.edit(|doc| {
             let existed = doc.contains_key("settings");
-            let item = doc.entry("settings").or_insert(Item::Table(Table::new()));
-            // `settings = { trim = false }` is accepted by the configuration
-            // rules; it becomes a `[settings]` table by this edit.
-            if item.is_inline_table() {
-                let inline = std::mem::replace(item, Item::None);
-                *item = Item::Table(
-                    inline
-                        .into_table()
-                        .map_err(|_| "\"settings\" is not a table".to_owned())?,
-                );
-            }
-            let table = item
-                .as_table_mut()
-                .ok_or_else(|| "\"settings\" is not a table".to_owned())?;
+            let table = settings_table(doc)?;
             let fresh = config::Settings::default();
             put(
                 table,
@@ -404,6 +428,42 @@ impl Document {
             }
             Ok(())
         })
+    }
+
+    /// L13: whether the file names `neutral_hotkey` itself (else the
+    /// built-in default applies).
+    pub fn neutral_hotkey_is_written(&self) -> bool {
+        self.doc
+            .get("settings")
+            .and_then(|s| s.get("neutral_hotkey"))
+            .is_some()
+    }
+
+    /// L13: the emergency hotkey in `[settings]`. `Default` removes the
+    /// key (the built-in default applies), `Off` writes `""`, `Key` checks
+    /// the key by the configuration rules (C7, a clash with a profile).
+    pub fn set_neutral_hotkey(&mut self, choice: &NeutralHotkey) -> Result<(), Error> {
+        self.edit_with(
+            |doc| {
+                let existed = doc.contains_key("settings");
+                if matches!(choice, NeutralHotkey::Default) && !existed {
+                    return Ok(());
+                }
+                let table = settings_table(doc)?;
+                match choice {
+                    NeutralHotkey::Default => {
+                        table.remove("neutral_hotkey");
+                    }
+                    NeutralHotkey::Off => set_keep(table, "neutral_hotkey", ""),
+                    NeutralHotkey::Key(key) => set_keep(table, "neutral_hotkey", key.trim()),
+                }
+                if !existed && table.is_empty() {
+                    doc.remove("settings");
+                }
+                Ok(())
+            },
+            matches!(choice, NeutralHotkey::Default),
+        )
     }
 
     /// U4: sets the trigger programs and the priority of a profile. An
@@ -714,6 +774,32 @@ fn put<T: PartialEq + Into<toml_edit::Value>>(table: &mut Table, key: &str, valu
     if table.contains_key(key) || value != default {
         set_keep(table, key, value);
     }
+}
+
+/// The `[settings]` table, created when missing; an inline table becomes a
+/// section (the configuration rules accept `settings = { trim = false }`).
+fn settings_table(doc: &mut DocumentMut) -> Result<&mut Table, String> {
+    let item = doc.entry("settings").or_insert(Item::Table(Table::new()));
+    if item.is_inline_table() {
+        let inline = std::mem::replace(item, Item::None);
+        *item = Item::Table(
+            inline
+                .into_table()
+                .map_err(|_| "\"settings\" is not a table".to_owned())?,
+        );
+    }
+    item.as_table_mut()
+        .ok_or_else(|| "\"settings\" is not a table".to_owned())
+}
+
+/// L13: what the window sets `neutral_hotkey` to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NeutralHotkey {
+    /// No key in the file: the built-in default applies.
+    Default,
+    /// `""`: no emergency hotkey.
+    Off,
+    Key(String),
 }
 
 /// The defaults of `[settings]` as the main window sets them.
@@ -1248,6 +1334,97 @@ name = "music"
                 .map(ToString::to_string),
             Some("Ctrl+Shift+Alt+F1".to_owned())
         );
+    }
+
+    #[test]
+    fn move_entry_keeps_the_entry_and_its_comments() {
+        let mut d = doc();
+        d.add_entry("focus", "b.exe", None, None, false).unwrap();
+        d.add_entry("focus", "c.exe", None, None, false).unwrap();
+        let exes = |d: &Document| -> Vec<String> {
+            d.config().profiles[0]
+                .apps
+                .iter()
+                .map(|a| a.exe.clone())
+                .collect()
+        };
+        let before = exes(&d);
+        let last = before.len() - 1;
+        d.move_entry("focus", last, 0).unwrap();
+        let after = exes(&d);
+        assert_eq!(after[0], before[last]);
+        assert_eq!(&after[1..], &before[..last]);
+        d.move_entry("focus", 0, 99).unwrap();
+        assert_eq!(exes(&d), before);
+        assert!(d.move_entry("focus", 99, 0).is_err());
+    }
+
+    #[test]
+    fn move_entry_reorders_entries_read_from_the_file() {
+        let text = "[[profile]]\nname = \"a\"\n\n[[profile.app]]\nexe = \"one.exe\" # first\n\n[[profile.app]]\nexe = \"two.exe\"\n\n[[profile.app]]\nexe = \"three.exe\"\n\n[[profile]]\nname = \"b\"\n\n[[profile.app]]\nexe = \"other.exe\"\n";
+        let mut d = Document::from_text(Path::new("C:\\cfg\\c.toml"), text).unwrap();
+        d.move_entry("a", 2, 0).unwrap();
+        let written = d.doc.to_string();
+        let again = Document::from_text(Path::new("C:\\cfg\\c.toml"), &written).unwrap();
+        let exes = |d: &Document, p: usize| -> Vec<String> {
+            d.config().profiles[p]
+                .apps
+                .iter()
+                .map(|a| a.exe.clone())
+                .collect()
+        };
+        assert_eq!(exes(&d, 0), ["three.exe", "one.exe", "two.exe"]);
+        assert_eq!(
+            exes(&again, 0),
+            ["three.exe", "one.exe", "two.exe"],
+            "{written}"
+        );
+        assert_eq!(exes(&again, 1), ["other.exe"], "{written}");
+        assert!(written.contains("exe = \"one.exe\" # first"));
+    }
+
+    #[test]
+    fn l13_set_neutral_hotkey_writes_off_and_default_and_checks_clashes() {
+        let mut d = doc();
+        let key = |d: &Document| d.config().settings.neutral_hotkey.map(|h| h.to_string());
+        assert!(!d.neutral_hotkey_is_written());
+        assert_eq!(key(&d).as_deref(), Some("Ctrl+Shift+Alt+F11"));
+        d.set_neutral_hotkey(&NeutralHotkey::Key(" Win+F9 ".into()))
+            .unwrap();
+        assert!(d.neutral_hotkey_is_written());
+        assert_eq!(key(&d).as_deref(), Some("Win+F9"));
+        d.set_neutral_hotkey(&NeutralHotkey::Off).unwrap();
+        assert_eq!(key(&d), None);
+        assert!(d.doc.to_string().contains("neutral_hotkey = \"\""));
+        // Refused: broken syntax, and a key that a profile uses.
+        assert!(
+            d.set_neutral_hotkey(&NeutralHotkey::Key("Ctrl+Nope".into()))
+                .is_err()
+        );
+        assert!(
+            d.set_neutral_hotkey(&NeutralHotkey::Key("Ctrl+Shift+Alt+F1".into()))
+                .is_err()
+        );
+        assert_eq!(key(&d), None, "a refused edit changes nothing");
+        d.set_neutral_hotkey(&NeutralHotkey::Default).unwrap();
+        assert!(!d.neutral_hotkey_is_written());
+        assert_eq!(key(&d).as_deref(), Some("Ctrl+Shift+Alt+F11"));
+        // Taking the key out gives the default back even when a profile uses
+        // it: the default yields, the file stays valid.
+        let mut taken = Document::from_text(
+            Path::new("C:\\cfg\\c.toml"),
+            "[settings]\nneutral_hotkey = \"\"\n[[profile]]\nname = \"a\"\nhotkey = \"Ctrl+Shift+Alt+F11\"\n",
+        )
+        .unwrap();
+        taken.set_neutral_hotkey(&NeutralHotkey::Default).unwrap();
+        assert!(!taken.neutral_hotkey_is_written());
+        assert_eq!(key(&taken), None);
+        // The default on a file without `[settings]` adds nothing.
+        let mut bare =
+            Document::from_text(Path::new("C:\\cfg\\c.toml"), "[[profile]]\nname = \"a\"\n")
+                .unwrap();
+        bare.set_neutral_hotkey(&NeutralHotkey::Default).unwrap();
+        assert!(!bare.doc.to_string().contains("[settings]"));
     }
 
     #[test]

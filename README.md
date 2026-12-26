@@ -49,6 +49,38 @@ the same release works as well: put it anywhere you can write to, as
 `kaltstellen.exe`. A double-click on it opens the main window and starts
 the tray; in a terminal it is the command line below.
 
+## Optional background helper
+
+kaltstellen works without it, also as a portable copy, for programs that run
+under your account. The helper is a small Windows service with administrator
+rights (one UAC prompt to install, under Settings, Background helper). It adds:
+
+- **Programs that run as administrator:** freeze, resume or end elevated programs.
+- **Windows services:** a profile can stop and start services (`[[profile.service]]`).
+- **New programs while a profile is active:** they are noticed and shown; with `watch = true` in the profile, programs it stops or freezes are handled again.
+- **Network use per program** in the window.
+
+After installing, only observing (new programs, network use) is on. Elevated
+programs and services stay off until an administrator switches the role on
+and allows each program or service. Each change asks for UAC unless the
+prompt is already elevated (`allow list` only reads); put paths with spaces
+in quotes:
+
+```
+kaltstellen helper act on
+kaltstellen helper allow add C:\Tools\tool.exe
+kaltstellen helper services on
+kaltstellen helper allow add-service Spooler
+kaltstellen helper allow list
+```
+
+The window and tray stay unelevated. The helper only acts on entries on that
+allow list, never on core Windows programs or essential services such as
+Windows Defender and the firewall, and sees only program names, folders and
+traffic volume, kept in memory. On disk it writes only its settings, a short
+log and the list of programs it froze. See
+[docs/design-optional-helper.md](docs/design-optional-helper.md).
+
 ## Using it
 
 Copy [config.example.toml](config.example.toml) to
