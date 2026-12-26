@@ -10,6 +10,13 @@ without the private key. Decision: [open-decisions.md](open-decisions.md)
 The private key lives only in the Actions secret `MINISIGN_SECRET_KEY`. It
 is never committed, posted or put in a message.
 
+## State
+
+The owner's public key (SLH-DSA, key ID `CE2B5285100EE567`) is listed in
+`src/update/trusted-keys.txt`. From the version that contains it, every
+release must be signed, so the secret `MINISIGN_SECRET_KEY` has to be set
+before the next tag.
+
 ## One-time setup (the owner)
 
 1. Create a key pair without a password, on your own machine:

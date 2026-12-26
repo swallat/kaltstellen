@@ -7,3 +7,4 @@
 #
 # While no key is listed, updates are checked by SHA-256 only. As soon as
 # one is listed, a release needs a valid `checksums.txt.minisig`.
+U0xn5Q4QhVIrznSAnqpa/gF8tp+l+06OCvD5MPiV4nj2+IJ8QRGR6wxZ
