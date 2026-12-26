@@ -915,7 +915,7 @@ function keyCaps(hotkey) {
 /** L13: the emergency hotkey row. */
 function renderNeutralHotkey() {
   const input = $('neutral-hotkey');
-  if (document.activeElement !== input && !input.hasAttribute('aria-invalid')) input.value = state.neutral_hotkey || '';
+  if (document.activeElement !== input && !input.hasAttribute('aria-invalid') && !input.dataset.pending) input.value = state.neutral_hotkey || '';
   let text;
   if (state.neutral_hotkey) text = state.neutral_hotkey_written ? `Set to ${state.neutral_hotkey}.` : `Default (${state.neutral_hotkey}).`;
   else if (state.neutral_hotkey_written) text = 'Turned off.';
@@ -926,9 +926,15 @@ function renderNeutralHotkey() {
 
 $('neutral-hotkey-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  $('neutral-hotkey').removeAttribute('aria-invalid');
-  const reply = await call('set_neutral_hotkey', { hotkey: $('neutral-hotkey').value.trim() });
-  if (!reply.ok) $('neutral-hotkey').setAttribute('aria-invalid', 'true');
+  const input = $('neutral-hotkey');
+  input.removeAttribute('aria-invalid');
+  // call() renders with the reply; keep what was typed until it is known
+  // whether it was accepted.
+  input.dataset.pending = '1';
+  const reply = await call('set_neutral_hotkey', { hotkey: input.value.trim() });
+  delete input.dataset.pending;
+  if (reply.ok) renderNeutralHotkey();
+  else input.setAttribute('aria-invalid', 'true');
 });
 $('neutral-hotkey').addEventListener('input', () => $('neutral-hotkey').removeAttribute('aria-invalid'));
 $('neutral-hotkey-default').addEventListener('click', async () => {
