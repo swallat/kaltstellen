@@ -37,6 +37,9 @@ const MAX_STOP_TIMEOUT_S: u32 = 300;
 pub trait Host {
     fn active_profile(&self) -> String;
     fn running(&self) -> Vec<Candidate>;
+    /// M7: the programs the state file records as frozen by kaltstellen, as
+    /// the entry they were frozen for (name, configured path).
+    fn frozen_entries(&self) -> Vec<(String, Option<String>)>;
     /// How the running program `exe` was started (its path and arguments),
     /// `None` if it does not run or cannot be read. With `path` only the
     /// program from that file counts.
@@ -423,6 +426,8 @@ pub struct EntryView {
     pub input_hook: bool,
     /// M5: markers for errors of the last switch.
     pub errors: Vec<Failure>,
+    /// M7: `running`, `frozen` or `not running`, as of the last state.
+    pub state: &'static str,
 }
 
 /// M4e: one service entry as the page shows it.
@@ -655,7 +660,7 @@ fn protection_name(exe: &str) -> &'static str {
     }
 }
 
-fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
+fn entry_view(app: &App, errors: Vec<Failure>, state: &'static str) -> EntryView {
     let path_text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
     let mut view = EntryView {
         exe: app.exe.clone(),
@@ -670,6 +675,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         protection: protection_name(&app.exe),
         input_hook: protection::is_input_hook(&app.exe),
         errors,
+        state,
     };
     match &app.action {
         AppAction::Start { args, cwd } => {
@@ -802,6 +808,11 @@ pub struct Bridge<H: Host> {
     /// M5: the open errors of the last switch as the tray reported them
     /// at the last refresh (`get_state`, the end of a switch).
     last_switch: Option<LastSwitch>,
+    /// M7: names (lower case) of the programs running at the last refresh
+    /// and the entries the state file records as frozen; read with the
+    /// markers (`get_state`, the end of a switch), not with every reply.
+    running_names: std::collections::HashSet<String>,
+    frozen: Vec<(String, Option<String>)>,
     /// U4: whether the running tray had automatic switching paused at the
     /// last refresh; `None` without a tray or while it has no triggers
     /// (then `settings.json` is shown).
@@ -829,6 +840,8 @@ impl<H: Host> Bridge<H> {
             helper_checking: false,
             snapshot: None,
             last_switch: None,
+            running_names: std::collections::HashSet::new(),
+            frozen: Vec::new(),
             tray_paused: None,
             held_back: None,
             dropped: Vec::new(),
@@ -870,7 +883,14 @@ impl<H: Host> Bridge<H> {
                                 &app.exe,
                                 app.path.as_deref(),
                             );
-                            entry_view(app, errors)
+                            let path = app.path.as_ref().map(|p| p.to_string_lossy());
+                            let state = model::program_state(
+                                &app.exe,
+                                path.as_deref(),
+                                &self.running_names,
+                                &self.frozen,
+                            );
+                            entry_view(app, errors, state)
                         })
                         .collect(),
                     triggers: p.triggers.iter().map(|t| t.text()).collect(),
@@ -1837,6 +1857,14 @@ impl<H: Host> Bridge<H> {
     /// tray that did not answer in time leaves the last known ones. U4:
     /// the same for automatic switching.
     fn refresh_tray(&mut self) {
+        // M7: the same moments as the markers (no timer, no watcher).
+        self.running_names = self
+            .host
+            .running()
+            .into_iter()
+            .map(|c| c.exe.to_lowercase())
+            .collect();
+        self.frozen = self.host.frozen_entries();
         if let Ok(status) = self.host.tray_status() {
             self.tray_paused = status
                 .as_ref()
@@ -1953,6 +1981,9 @@ mod tests {
                 private_bytes: 1 << 20,
                 protection: protection::of("anydesk.exe"),
             }]
+        }
+        fn frozen_entries(&self) -> Vec<(String, Option<String>)> {
+            vec![("frozen.exe".into(), Some(r"C:\apps\frozen.exe".into()))]
         }
         fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch> {
             (exe == "anydesk.exe" && path.is_none()).then(|| crate::process::Launch {
@@ -2345,6 +2376,11 @@ mod tests {
         let reply = send(&mut b, json!({"v": 1, "id": 1, "type": "running"}));
         assert_eq!(errors(&reply), json!([]));
         let reply = send(&mut b, json!({"v": 1, "id": 2, "type": "get_state"}));
+        // M7: every entry carries the state of its program.
+        assert_eq!(
+            reply["state"]["profiles"][0]["entries"][0]["state"],
+            "not running"
+        );
         assert_eq!(
             errors(&reply),
             json!([{"code": "KS105", "label": "freeze failed",

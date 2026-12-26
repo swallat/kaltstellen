@@ -248,6 +248,13 @@ impl Host for RealHost {
             .unwrap_or_default()
     }
 
+    fn frozen_entries(&self) -> Vec<(String, Option<String>)> {
+        Store::new(&self.data)
+            .peek()
+            .map(|s| s.suspended.into_iter().map(|r| (r.exe, r.path)).collect())
+            .unwrap_or_default()
+    }
+
     fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch> {
         let snapshot = Snapshot::take().ok()?;
         crate::process::launch_of(&snapshot.program(exe), exe, path)
