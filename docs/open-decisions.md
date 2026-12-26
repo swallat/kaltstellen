@@ -5,6 +5,45 @@ points at the block in [spec.md](spec.md) (or a design note) where the
 reasoning is. Implementation choices made without the owner are marked
 `[assumed]` in the spec and listed here.
 
+## Decided by the owner on 2026-12-26
+
+Review of the open decisions before 1.0.0. Each answer settles the
+`[assumed]` entries named; the entries below stay as the record of what was
+built.
+
+1. **Update signing (UP1)**: the release workflow signs `checksums.txt`
+   with minisign (Ed25519); the private key is an Actions secret, the
+   public key is compiled into kaltstellen, which checks
+   `checksums.txt.minisig` and requires it from the version that adds it.
+   Costs nothing. Known limit: whoever can change the workflow or read the
+   secret can still publish a signed release, so this guards less against a
+   taken-over repository account than an offline key would. Security
+   releases made by the maintenance task are signed too. Not built yet.
+2. **Signature verdicts (M2 detail 6)**: kept as built. An unknown root
+   (`CERT_E_UNTRUSTEDROOT`) and the other "cannot be decided from local
+   data" results stay neutral (`signature not verifiable here`), also for
+   a self-made certificate; the claimed publisher is never shown.
+3. **Automatic triggers (U4)**: kept as built: poll every 5 s, one string
+   per program (name or full path), one profile per trigger program
+   (`check-config` refuses a program that triggers two).
+4. **M5 failure markers**: kept as built: the markers come from the
+   running tray over the pipe; no copy in `state.json`; without a tray no
+   markers.
+5. **M2 drag and drop, shortcuts**: changed. A dropped `.lnk` is no longer
+   refused; its target is resolved and then checked like any dropped file
+   (`.exe`, fixed local disk, at most 64 per drop). **Not built yet**; the
+   target of a shortcut that is missing, not an `.exe` or on a share is
+   refused with its own message. The other M2 drop details stay as built.
+6. **Profile assistance H1 to H8**: all assumptions confirmed as built,
+   including the guessed thresholds of `Heavy` (500 MiB, 5 % CPU, 1 MiB/s)
+   and the 1.5 s interval.
+7. **Optional helper**: `stop` of an elevated program is `terminate` after
+   the timeout. The protected copy in `%ProgramFiles%` and clients
+   authenticated by owner and session stay as designed.
+
+Also settled: the licence is `MIT OR Apache-2.0` (both files in the
+repository); no code-signing certificate for now (2026-12-26).
+
 ## Open
 
 Details chosen while building M2 drag and drop and M5 failure markers,
