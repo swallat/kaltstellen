@@ -378,7 +378,7 @@ pub fn describe(
             .map(|(_, name)| *name)
             .collect();
             lines.push(format!(
-                "policy: roles {} (only observe is implemented)",
+                "policy: roles {}",
                 if on.is_empty() {
                     "none".to_owned()
                 } else {

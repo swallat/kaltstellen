@@ -245,7 +245,7 @@ impl Actor {
             }
             Verb::Resume => {
                 if known.is_none() {
-                    return Err("the helper did not freeze this program".to_owned());
+                    return Err(NOT_FROZEN.to_owned());
                 }
                 let outcome = self.os.run(pid, created, Verb::Resume, &check);
                 match outcome {
@@ -376,6 +376,9 @@ impl Actor {
 }
 
 /// Where the record lives.
+/// The reason given for a resume of a program the helper holds no freeze for.
+pub const NOT_FROZEN: &str = "the helper did not freeze this program";
+
 pub fn state_file(data_dir: &Path) -> PathBuf {
     data_dir.join("helper-state.json")
 }

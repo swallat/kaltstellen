@@ -18,6 +18,12 @@ pub fn was_refused(err: &Error) -> bool {
     err.reason.starts_with(REFUSED)
 }
 
+/// Whether the helper said it holds no freeze for the program asked about
+/// (it thawed it already, or never froze it).
+pub fn was_not_frozen(err: &Error) -> bool {
+    was_refused(err) && err.reason.ends_with(super::act::NOT_FROZEN)
+}
+
 /// How long a conversation may take before it is cut off.
 const DEADLINE: Duration = Duration::from_secs(3);
 
@@ -121,5 +127,19 @@ pub fn version_note(helper_version: &str) -> Option<String> {
             super::version()
         )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resume_without_a_freeze_is_told_apart_from_other_refusals() {
+        let refusal = |reason: &str| Error::new(Code::HelperProtocol, format!("{REFUSED}{reason}"));
+        assert!(was_not_frozen(&refusal(crate::helper::act::NOT_FROZEN)));
+        assert!(!was_not_frozen(&refusal("the role act is off")));
+        let lost = Error::new(Code::HelperProtocol, "the helper closed without an answer");
+        assert!(!was_not_frozen(&lost));
     }
 }

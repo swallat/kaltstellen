@@ -335,7 +335,12 @@ pub fn recover(state: &mut State, persist: &mut dyn FnMut(&State) -> Result<()>)
     let settings = Settings::default();
     let mut run = Run {
         settings: &settings,
-        options: Options::default(),
+        // M4d: what the helper froze can only be thawed through it; asking
+        // costs nothing when there is no helper.
+        options: Options {
+            helper: true,
+            ..Options::default()
+        },
         state,
         persist,
         report: Report::default(),
@@ -1150,6 +1155,9 @@ fn resume_record(snapshot: &Snapshot, record: &Suspended, helper: bool) -> Resul
                 info.created,
             ) {
                 Ok(Some(_)) => Ok(true),
+                // The helper holds nothing for this program: it released it
+                // already (its asker was gone), so the record is stale.
+                Err(refusal) if crate::helper::client::was_not_frozen(&refusal) => Ok(false),
                 _ => Err(err.program(&record.exe)),
             };
         }
