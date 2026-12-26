@@ -1425,7 +1425,7 @@ const snapKindId = (row) => (row.kind && row.kind.known ? row.kind.id : 'unknown
  * rows once, like the bulk bar. Warn-list programs are not changed for
  * Freeze or Stop (they need their own confirmation, P6). */
 /** Rows a Freeze or Stop for a whole kind leaves alone. */
-const snapLocked = (row) => row.protection === 'warn' || row.elevated;
+const snapLocked = (row) => row.protection === 'warn' || row.input_hook || row.elevated;
 
 function snapRenderKinds() {
   const panel = $('snapshot-kinds');
@@ -1447,13 +1447,15 @@ function snapRenderKinds() {
     ...lines.map((kind) => el('div', { class: 'kind-line' },
       el('span', { class: 'kind-name' }, el('strong', { text: kind.id === 'unknown' ? `Unknown kind (${kind.rows.length})` : `All ${kind.plural} (${kind.rows.length})` }),
         el('span', { class: 'hint', text: kind.rows.map((r) => r.exe).join(', ') }),
-        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list or higher integrity).` }) : null),
+        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list, input hook or higher integrity).` }) : null),
       el('span', { class: 'seg', role: 'group', 'aria-label': `Choice for all ${kind.plural}` },
         ...snapshotChoices.map(([value, label]) => el('button', {
           type: 'button', 'data-a': value, 'aria-label': `${label}, all ${kind.plural}`, text: snapShort[value],
           onclick: () => {
             const keys = kind.rows
               .filter((r) => !(r.protection === 'warn' && (value === 'suspend' || value === 'stop')))
+              // P10: a program with an input hook is not frozen in bulk.
+              .filter((r) => !(r.input_hook && value === 'suspend'))
               .map(snapKey);
             snapSet(keys, value, null);
           },
@@ -1524,7 +1526,7 @@ function snapTable(title, rows, note) {
     const confirm = el('input', { type: 'checkbox', 'aria-label': `I confirm for ${row.exe}` });
     confirm.checked = choice.confirmed;
     const confirmCell = el('label', { class: 'inline' }, confirm, ' I confirm');
-    const needsConfirm = (action) => row.protection === 'warn' && (action === 'suspend' || action === 'stop');
+    const needsConfirm = (action) => (row.protection === 'warn' && (action === 'suspend' || action === 'stop')) || (!!row.input_hook && action === 'suspend');
     confirmCell.hidden = !needsConfirm(current);
     confirm.addEventListener('change', () => {
       snap.choices.set(key, { action: current, confirmed: confirm.checked });
@@ -1580,7 +1582,7 @@ function snapChosen() {
     const withPath = choice.action === 'start' || names.get(row.exe.toLowerCase()) > 1;
     return {
       exe: row.exe, path: withPath && row.path ? row.path : null, action: choice.action, confirmed: choice.confirmed,
-      on_timeout: snapKeeps(row, choice.action) ? 'keep' : null, warn: row.protection === 'warn',
+      on_timeout: snapKeeps(row, choice.action) ? 'keep' : null, warn: row.protection === 'warn', hook: !!row.input_hook,
     };
   });
 }
@@ -1769,9 +1771,9 @@ $('snapshot-everything').addEventListener('click', () => {
 $('snapshot-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const entries = snapChosen();
-  const unconfirmed = entries.find((e) => e.warn && (e.action === 'stop' || e.action === 'suspend') && !e.confirmed);
+  const unconfirmed = entries.find((e) => ((e.warn && (e.action === 'stop' || e.action === 'suspend')) || (e.hook && e.action === 'suspend')) && !e.confirmed);
   if (unconfirmed) {
-    $('snapshot-error').textContent = `${unconfirmed.exe} is on the warn list: tick "I confirm" or choose another action.`;
+    $('snapshot-error').textContent = `${unconfirmed.exe} is on the warn list or may hold an input hook: tick "I confirm" or choose another action.`;
     return;
   }
   const payload = entries.map(({ exe, path, action, confirmed, on_timeout }) => ({ exe, path, action, confirmed, on_timeout }));
