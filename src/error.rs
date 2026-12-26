@@ -41,6 +41,8 @@ pub enum Code {
     WarnListUnconfirmed = 113,
     /// Stopping or starting a Windows service through the helper failed (M4e).
     ServiceFailed = 114,
+    /// A program with a global input hook was frozen without confirmation (P10).
+    InputHookUnconfirmed = 115,
     /// Any other operating-system error while handling a process.
     ProcessOs = 199,
 
@@ -157,6 +159,7 @@ impl Code {
         Code::MinimizeFailed,
         Code::WarnListUnconfirmed,
         Code::ServiceFailed,
+        Code::InputHookUnconfirmed,
         Code::ProcessOs,
         Code::ConfigRead,
         Code::ConfigSyntax,

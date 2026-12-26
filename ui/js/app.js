@@ -219,6 +219,7 @@ function optionsText(e) {
   if (e.cwd) parts.push(`in ${e.cwd}`);
   if (e.confirmed) parts.push('confirmed');
   if (e.protection === 'warn' && !e.confirmed && e.action !== 'ignore' && e.action !== 'start') parts.push('needs confirmation');
+  else if (entryHookRisk(e, e.action) && !e.confirmed) parts.push('input hook: needs confirmation');
   return parts.join(' · ');
 }
 
@@ -578,7 +579,9 @@ function entryRemember(entries) {
 }
 
 const entryTouches = (action) => action === 'stop' || action === 'suspend';
-const entryNeedsConfirm = (e, action) => e.protection === 'warn' && entryTouches(action) && !e.confirmed;
+// P10: freezing a program with a global input hook needs a yes as well.
+const entryHookRisk = (e, action) => !!e.input_hook && action === 'suspend';
+const entryNeedsConfirm = (e, action) => ((e.protection === 'warn' && entryTouches(action)) || entryHookRisk(e, action)) && !e.confirmed;
 
 /** The whole entry as `update_entry` takes it, with `change` applied. */
 function entryPayload(e, change = {}) {
@@ -616,8 +619,8 @@ function entryChips(e) {
   }
   if (e.action === 'start' && e.args.length) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `Arguments: ${e.args.join(' ')}` }));
   if (e.action === 'start' && e.cwd) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `In ${e.cwd}` }));
-  if (e.protection === 'warn' && entryTouches(e.action)) {
-    const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, 'On the warn list: kaltstellen touches it only after you confirm');
+  if ((e.protection === 'warn' && entryTouches(e.action)) || entryHookRisk(e, e.action)) {
+    const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, e.protection === 'warn' ? 'On the warn list: kaltstellen touches it only after you confirm' : 'May hold a global input hook: frozen, mouse or keyboard input can lag. Stop is safer. Confirm to freeze it anyway');
     if (e.confirmed) confirm.setAttribute('aria-disabled', 'true');
     chips.push(confirm);
   }
@@ -710,10 +713,14 @@ async function entrySet(keys, change) {
   const allowed = new Set();
   if (needs.length) {
     const verb = change.action === 'suspend' ? 'freeze' : 'close';
+    const hook = needs.every((e) => e.protection !== 'warn');
+    const why = hook
+      ? 'may hold a global keyboard or mouse hook; while it is frozen, mouse or keyboard input can lag. Stopping it is safer.'
+      : 'on the warn list (remote access, drivers, security or developer tools).';
     const text = needs.length === 1
-      ? `${needs[0].exe} is on the warn list (remote access, drivers, security or developer tools). Let kaltstellen ${verb} it?`
-      : `${needs.map((e) => e.exe).join(', ')} are on the warn list (remote access, drivers, security or developer tools). Let kaltstellen ${verb} them?`;
-    if (await confirmDialog('Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
+      ? `${needs[0].exe} ${hook ? why : `is ${why}`} Let kaltstellen ${verb} it?`
+      : `${needs.map((e) => e.exe).join(', ')} ${hook ? `may hold global input hooks; frozen, input can lag.` : `are ${why}`} Let kaltstellen ${verb} them?`;
+    if (await confirmDialog(hook ? 'Input hook' : 'Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
   }
   for (const e0 of todo) {
     const key = entryKey(e0);
@@ -1390,7 +1397,7 @@ function snapRows() {
 
 function snapSetDefaults() {
   for (const row of snap.data.held) {
-    if (!snap.choices.has(snapKey(row))) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' });
+    if (!snap.choices.has(snapKey(row))) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' || !!row.input_hook });
   }
 }
 
@@ -1401,7 +1408,7 @@ function snapEverything() {
   // and the filters (Heavy only, Tray icon only) count. What kaltstellen
   // holds keeps its action either way.
   for (const row of snap.data.running) if (snapShown(row)) set(row, row.path && !row.elevated ? 'start' : 'ignore');
-  for (const row of snap.data.held) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' });
+  for (const row of snap.data.held) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' || !!row.input_hook });
   // A warn-list program is not stopped without its own confirmation (P6).
   for (const row of snap.data.seen) if (row.protection !== 'warn' && snapShown(row)) set(row, 'stop');
 }
@@ -1900,8 +1907,11 @@ function showOptions() {
   form.querySelector('[data-for="launch"]').hidden = !(action === 'start' || (action === 'stop' && restart));
   form.querySelector('[data-for="suspend"]').hidden = action !== 'suspend';
   const warn = entry && entry.protection === 'warn' && (action === 'stop' || action === 'suspend');
-  form.querySelector('[data-for="confirm"]').hidden = !warn;
-  $('e-warn').textContent = warn ? `${$('e-exe').value} is on the warn list (remote access, drivers, security or developer tools).` : '';
+  const hook = entry && entryHookRisk(entry, action);
+  form.querySelector('[data-for="confirm"]').hidden = !(warn || hook);
+  $('e-warn').textContent = warn
+    ? `${$('e-exe').value} is on the warn list (remote access, drivers, security or developer tools).`
+    : hook ? `${$('e-exe').value} may hold a global input hook: while it is frozen, mouse or keyboard input can lag. Stop is safer.` : '';
 }
 
 function editEntry(index) {

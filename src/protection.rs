@@ -79,6 +79,72 @@ const WARN: &[(&str, WarnCategory)] = &[
     ("vmmemwsl", WarnCategory::DeveloperTool),
 ];
 
+/// P10: programs known (or suspected) to hold a global low-level keyboard
+/// or mouse hook. Freezing one makes every input event wait for the hook
+/// timeout. Only Microsoft Copilot is confirmed by a measurement (its child
+/// `copilotapphost.exe` holds the hook); the other names are guesses and a
+/// starting point. The owner adds names with `input_hook_programs`.
+const INPUT_HOOK: &[&str] = &[
+    "copilotapp.exe",
+    "copilotapphost.exe",
+    "powertoys.exe",
+    "powertoys.keyboardmanager.exe",
+    "powertoys.keyboardmanagerengine.exe",
+    "powertoys.mousewithoutborders.exe",
+    "autohotkey.exe",
+    "autohotkey32.exe",
+    "autohotkey64.exe",
+    "autohotkeyu32.exe",
+    "autohotkeyu64.exe",
+    "lghub.exe",
+    "lghub_agent.exe",
+    "lghub_updater.exe",
+    "lcore.exe",
+    "setpoint.exe",
+    "razer synapse 3.exe",
+    "razer synapse service.exe",
+    "razercentral.exe",
+    "razercentralservice.exe",
+    "rzsynapse.exe",
+    "steelseriesgg.exe",
+    "steelseriesengine3.exe",
+    "corsair.service.exe",
+    "icue.exe",
+    "x-mouse button control.exe",
+    "xmousebuttoncontrol.exe",
+    "joytokey.exe",
+];
+
+/// Lower-case name with `.exe` added when it has no extension.
+fn normalize(exe: &str) -> String {
+    let name = exe.trim().to_lowercase();
+    if name.contains('.') {
+        name
+    } else {
+        format!("{name}.exe")
+    }
+}
+
+/// P10: the first of `names` that is on the shipped list or in the owner's
+/// `extra` names, ignoring case. A program is checked as a tree: its own
+/// name and the names of all its processes (the hook can sit in a child with
+/// another name). The result is a suspicion, not proof of a hook.
+pub fn input_hook_owner<'a, S: AsRef<str>>(
+    names: impl IntoIterator<Item = &'a str>,
+    extra: &[S],
+) -> Option<String> {
+    let extra: Vec<String> = extra.iter().map(|e| normalize(e.as_ref())).collect();
+    names.into_iter().find_map(|name| {
+        let name = normalize(name);
+        (INPUT_HOOK.contains(&name.as_str()) || extra.contains(&name)).then_some(name)
+    })
+}
+
+/// Whether the shipped list names this executable (P10).
+pub fn is_input_hook(exe: &str) -> bool {
+    input_hook_owner([exe], &[] as &[&str]).is_some()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarnCategory {
     RemoteAccess,
@@ -141,6 +207,33 @@ mod tests {
         assert_eq!(of("browser.exe"), Protection::None);
         // "system.exe" is not the kernel pseudo-process.
         assert_eq!(of("system.exe"), Protection::None);
+    }
+
+    #[test]
+    fn p10_input_hook_names_and_tree() {
+        assert!(is_input_hook("CopilotApp.EXE"));
+        assert!(is_input_hook("copilotapphost"));
+        assert!(!is_input_hook("browser.exe"));
+        let none: &[&str] = &[];
+        // The hook sits in a child under another name.
+        assert_eq!(
+            input_hook_owner(["browser.exe", "CopilotAppHost.exe"], none).as_deref(),
+            Some("copilotapphost.exe")
+        );
+        // The owner's own names, with or without extension.
+        assert_eq!(
+            input_hook_owner(["MyTool.exe"], &["mytool"]).as_deref(),
+            Some("mytool.exe")
+        );
+        assert_eq!(input_hook_owner(["other.exe"], &["mytool"]), None);
+    }
+
+    #[test]
+    fn input_hook_list_is_lower_case_and_not_protected() {
+        for entry in INPUT_HOOK {
+            assert_eq!(*entry, entry.to_lowercase());
+            assert_eq!(of(entry), Protection::None, "{entry}");
+        }
     }
 
     #[test]
