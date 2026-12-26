@@ -272,6 +272,19 @@ pub fn uninstall() -> Result<bool> {
         }
     }
     let mut left_over = Vec::new();
+    // What the helper froze is thawed first; the record goes with it. A
+    // program that cannot be resumed keeps the record (and the folder).
+    if let Some(data) = data_dir() {
+        let file = super::act::state_file(&data);
+        match super::act::release_record(&file, &super::act::RealOs) {
+            Ok(0) => {}
+            Ok(n) => left_over.push(format!(
+                "{}: {n} frozen program(s) could not be resumed",
+                file.display()
+            )),
+            Err(e) => left_over.push(e),
+        }
+    }
     for file in &files {
         if let Err(e) = remove_file_waiting(file) {
             left_over.push(format!("{}: {e}", file.display()));
