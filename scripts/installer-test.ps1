@@ -142,7 +142,7 @@ function Invoke-Setup([string[]]$Arguments) {
 # registry entry is removed before the data are (seen on CI: the check ran
 # while the copy was still deleting), so the caller also names the result it
 # waits for in $Until, and a failure prints what is left and the log.
-function Invoke-Uninstall([string[]]$Arguments, [scriptblock]$Until) {
+function Invoke-Uninstall([string[]]$Arguments, [scriptblock]$Until, [string]$UntilWhat = 'the uninstaller removed what it should') {
     $un = Join-Path $app 'unins000.exe'
     Assert (Test-Path -LiteralPath $un) 'the uninstaller is there'
     $log = Join-Path $root ("uninstall-" + [Guid]::NewGuid().ToString('N').Substring(0, 6) + '.log')
@@ -158,14 +158,24 @@ function Invoke-Uninstall([string[]]$Arguments, [scriptblock]$Until) {
     } 120 'the uninstaller finished'
     if ($Until) {
         try {
-            Wait-Until $Until 60 'the uninstaller removed what it should'
+            Wait-Until $Until 60 $UntilWhat
         }
         catch {
             Write-Host "left in $root :"
-            Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName | Write-Host
+            Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object FullName | Write-Host
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 60 | Write-Host }
             throw
         }
+        # Inno closes its log last. A positive end for the steps that expect
+        # something to stay (a late wrong deletion would show up before it);
+        # not fatal when the line is not there.
+        $closed = $false
+        $deadline = (Get-Date).AddSeconds(15)
+        while (-not $closed -and (Get-Date) -lt $deadline) {
+            $closed = (Test-Path -LiteralPath $log) -and [bool](Select-String -LiteralPath $log -SimpleMatch -Pattern 'Log closed' -Quiet -ErrorAction SilentlyContinue)
+            if (-not $closed) { Start-Sleep -Milliseconds 300 }
+        }
+        if (-not $closed) { Write-Host 'note: the uninstall log was not closed within 15 s' }
     }
 }
 
@@ -222,7 +232,7 @@ try {
     & $exe autostart on | Out-Null
 
     Write-Host '--- 3. uninstall, keeping the profiles and data'
-    Invoke-Uninstall @() -Until { -not (Test-Path -LiteralPath $app) }
+    Invoke-Uninstall @() -UntilWhat 'program folder removed' -Until { -not (Test-Path -LiteralPath $app) }
     Assert (-not (Test-Path -LiteralPath $app)) 'program folder removed'
     Assert (@(Get-FromRoot).Count -eq 0) 'the tray ended'
     Assert (-not (Test-Path -LiteralPath $Shortcut)) 'shortcut removed'
@@ -235,7 +245,7 @@ try {
     # Someone else's file in the (redirected) folder: never deleted.
     $foreign = Join-Path $cfg 'notes.txt'
     Set-Content -LiteralPath $foreign -Value 'not kaltstellen''s'
-    Invoke-Uninstall @('/REMOVEDATA') -Until {
+    Invoke-Uninstall @('/REMOVEDATA') -UntilWhat 'configuration and data deleted' -Until {
         -not (Test-Path -LiteralPath (Join-Path $cfg 'config.toml')) -and -not (Test-Path -LiteralPath (Join-Path $cfg 'settings.json')) -and -not (Test-Path -LiteralPath $data)
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $cfg 'config.toml')) -and -not (Test-Path -LiteralPath (Join-Path $cfg 'settings.json'))) 'configuration deleted'
