@@ -379,12 +379,12 @@ impl Actor {
 /// how many programs could not be resumed; then the record stays, because
 /// it is the only note that they are frozen.
 pub fn release_record(file: &Path, os: &dyn Os) -> std::result::Result<usize, String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
-    let left: Vec<Frozen> = match serde_json::from_str::<StateFile>(&text) {
+    let left: Vec<Frozen> = match serde_json::from_slice::<StateFile>(&bytes) {
         Ok(state) if state.version == 1 => {
             let always = |_: &Inspected| Ok(());
             state
@@ -406,6 +406,20 @@ pub fn release_record(file: &Path, os: &dyn Os) -> std::result::Result<usize, St
             Err(e) => Err(format!("cannot remove {}: {e}", file.display())),
         };
     }
+    // Only what is still frozen stays on the record, so that a second
+    // try does not resume programs again that were released now.
+    let state = StateFile {
+        version: 1,
+        frozen: left.clone(),
+    };
+    let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+    let temporary = file.with_extension("json.tmp");
+    std::fs::write(&temporary, text)
+        .and_then(|()| std::fs::rename(&temporary, file))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&temporary);
+            format!("cannot write {}: {e}", file.display())
+        })?;
     Ok(left.len())
 }
 
@@ -486,6 +500,7 @@ mod tests {
         /// (pid, created) -> inspected, and whether it is frozen.
         processes: Mutex<HashMap<(u32, u64), (Inspected, bool)>>,
         fail_suspend: Mutex<bool>,
+        fail_resume: Mutex<bool>,
     }
 
     impl FakeOs {
@@ -536,7 +551,12 @@ mod tests {
                     }
                     entry.1 = true;
                 }
-                Verb::Resume => entry.1 = false,
+                Verb::Resume => {
+                    if *self.fail_resume.lock().unwrap() {
+                        return Err("access denied".to_owned());
+                    }
+                    entry.1 = false;
+                }
                 Verb::Terminate => {
                     all.remove(&(pid, created));
                 }
@@ -733,6 +753,50 @@ mod tests {
         assert!(!file.exists());
         // No record is fine, too.
         assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_record_stays_with_what_cannot_be_resumed_at_uninstall() {
+        let dir = std::env::temp_dir().join(format!("kaltstellen-rel2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = state_file(&dir);
+        let os = Arc::new(FakeOs::default());
+        os.add(50, 5, r"C:\Kalt\kaltstellen.exe", OWNER, 1);
+        os.add(100, 7, TOOL, OWNER, 1);
+        let actor = Actor::new(&policy(true, &[TOOL]), os.clone(), Some(file.clone()), 9);
+        actor.act(Verb::Suspend, 100, 7, TRAY).unwrap();
+        *os.fail_resume.lock().unwrap() = true;
+        assert_eq!(release_record(&file, os.as_ref()), Ok(1));
+        assert!(file.exists());
+        assert!(os.frozen(100, 7));
+        // Later it works and the record goes.
+        *os.fail_resume.lock().unwrap() = false;
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        assert!(!os.frozen(100, 7));
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ended_program_and_an_unknown_record_do_not_block_uninstall() {
+        let dir = std::env::temp_dir().join(format!("kaltstellen-rel3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = state_file(&dir);
+        let os = Arc::new(FakeOs::default());
+        os.add(50, 5, r"C:\Kalt\kaltstellen.exe", OWNER, 1);
+        os.add(100, 7, TOOL, OWNER, 1);
+        let actor = Actor::new(&policy(true, &[TOOL]), os.clone(), Some(file.clone()), 9);
+        actor.act(Verb::Suspend, 100, 7, TRAY).unwrap();
+        os.exit(100, 7);
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        assert!(!file.exists());
+        std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        assert!(!file.exists());
+        std::fs::write(&file, r#"{"version":2,"frozen":[]}"#).unwrap();
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
