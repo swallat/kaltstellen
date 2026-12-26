@@ -3,6 +3,7 @@
 // memory. It is not embedded into the executable.
 
 const PROTECTED = new Set(['explorer.exe', 'csrss.exe', 'dwm.exe', 'winlogon.exe', 'svchost.exe']);
+const INPUT_HOOK = new Set(['copilotapp.exe', 'copilotapphost.exe', 'powertoys.exe', 'autohotkey64.exe']);
 const WARN = new Set(['anydesk.exe', 'teamviewer.exe', 'nvcontainer.exe', 'code.exe']);
 
 function protectionOf(exe) {
@@ -16,8 +17,34 @@ function entry(exe, action, extra = {}) {
   return {
     exe, path: null, action, args: [], cwd: null, on_timeout: 'kill',
     restart_on_neutral: false, trim: action === 'suspend' ? true : null,
-    confirmed: false, protection: protectionOf(exe), errors: [], ...extra,
+    confirmed: false, protection: protectionOf(exe), input_hook: INPUT_HOOK.has(exe.toLowerCase()), errors: [], ...extra,
   };
+}
+
+/** The rules of src/hotkey.rs: modifiers once each, one key, a modifier for
+ * every key but a function key. Returns the canonical text or an error. */
+function parseHotkey(text) {
+  const parts = text.split('+').map((x) => x.trim());
+  if (parts.some((x) => !x)) return { error: `hotkey "${text}" has an empty part` };
+  const keyName = parts.pop();
+  const seen = new Set();
+  for (const part of parts) {
+    const name = new Map([['ctrl', 'Ctrl'], ['control', 'Ctrl'], ['alt', 'Alt'], ['shift', 'Shift'], ['win', 'Win']]).get(part.toLowerCase());
+    if (!name) return { error: `unknown modifier "${part}" in hotkey "${text}"` };
+    if (seen.has(name)) return { error: `modifier "${part}" appears twice in hotkey "${text}"` };
+    seen.add(name);
+  }
+  const named = ['Space', 'Tab', 'Enter', 'Esc', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Up', 'Right', 'Down', 'Pause'];
+  const alias = new Map([['escape', 'esc'], ['return', 'enter'], ['del', 'delete'], ['ins', 'insert'], ['pgup', 'pageup'], ['pgdn', 'pagedown']]);
+  const lower = keyName.toLowerCase();
+  let key = null;
+  if (/^[a-z0-9]$/i.test(keyName)) key = keyName.toUpperCase();
+  else if (/^f([1-9]|1[0-9]|2[0-4])$/i.test(keyName)) key = keyName.toUpperCase();
+  else key = named.find((n) => n.toLowerCase() === (alias.get(lower) || lower)) || null;
+  if (!key) return { error: `unknown key "${keyName}" in hotkey "${text}"` };
+  if (!seen.size && !/^F\d+$/.test(key)) return { error: `hotkey "${text}" needs at least one modifier (Ctrl, Alt, Shift, Win)` };
+  const mods = ['Ctrl', 'Shift', 'Alt', 'Win'].filter((x) => seen.has(x));
+  return { canonical: [...mods, key].join('+') };
 }
 
 const state = {
@@ -27,6 +54,9 @@ const state = {
   default_trim: true,
   stop_timeout_s: 8,
   minimize_before_suspend: true,
+  neutral_hotkey: 'Ctrl+Shift+Alt+F11',
+  neutral_hotkey_written: false,
+  neutral_hotkey_default: 'Ctrl+Shift+Alt+F11',
   locations: {
     settings_file: 'C:\\Users\\you\\AppData\\Roaming\\kaltstellen\\settings.json',
     data_dir: 'C:\\Users\\you\\AppData\\Local\\kaltstellen',
@@ -159,10 +189,9 @@ function handle(message) {
     case 'set_hotkey': {
       if (!profile) return fail('no such profile');
       const hotkey = (m.hotkey || '').trim();
-      if (hotkey && !/^((Ctrl|Alt|Shift|Win)\+)*([A-Z0-9]|F([1-9]|1[0-9]|2[0-4]))$/i.test(hotkey)) {
-        return fail(`KS205: unknown key in hotkey "${hotkey}"`);
-      }
-      profile.hotkey = hotkey || null;
+      const parsed = hotkey ? parseHotkey(hotkey) : {};
+      if (parsed.error) return fail(`KS205: ${parsed.error}`);
+      profile.hotkey = parsed.canonical || null;
       state.status = hotkey ? `Hotkey of "${profile.name}" set to ${hotkey}; saved.` : `Hotkey of "${profile.name}" removed; saved.`;
       return { ok: true };
     }
@@ -236,6 +265,13 @@ function handle(message) {
       state.status = `${e.exe} in "${profile.name}" changed; saved.`;
       return { ok: true };
     }
+    case 'move_entry': {
+      if (!profile || !profile.entries[m.from]) return fail('no such entry');
+      const [moved] = profile.entries.splice(m.from, 1);
+      profile.entries.splice(Math.min(m.to, profile.entries.length), 0, moved);
+      state.status = `Entry of "${profile.name}" moved; saved.`;
+      return { ok: true };
+    }
     case 'remove_entry': {
       if (!profile) return fail('no such profile');
       profile.entries.splice(m.index, 1);
@@ -251,7 +287,12 @@ function handle(message) {
       const files = [];
       const refused = [];
       for (const name of names) {
-        if (/\.exe$/i.test(name)) files.push({ exe: name, path: `C:\\Dropped\\${name}`, protection: protectionOf(name) });
+        if (/\.lnk$/i.test(name)) {
+          // A shortcut counts as its target (the mock makes one up).
+          const exe = name.replace(/\.lnk$/i, '.exe');
+          files.push({ exe, path: `C:\\Dropped\\${exe}`, protection: protectionOf(exe) });
+        } else if (/\.url$/i.test(name)) refused.push(`${name} is an internet shortcut, not a program; drop the program's .exe file or a shortcut to it`);
+        else if (/\.exe$/i.test(name)) files.push({ exe: name, path: `C:\\Dropped\\${name}`, protection: protectionOf(name) });
         else refused.push(`${name} is not a program (.exe)`);
       }
       return { ok: true, data: { files, refused } };
@@ -452,6 +493,26 @@ function handle(message) {
       state.update.mode = m.mode;
       state.status = `Update mode ${m.mode}.`;
       if (m.mode !== 'off' && !state.update.checking) check();
+      return { ok: true };
+    }
+    case 'set_neutral_hotkey': {
+      if (m.hotkey === null) {
+        // As the real rules: the default gives way to a profile that uses it.
+        const taken = state.profiles.some((p) => p.hotkey === state.neutral_hotkey_default);
+        state.neutral_hotkey = taken ? null : state.neutral_hotkey_default;
+        state.neutral_hotkey_written = false;
+        state.status = 'Emergency hotkey set back to the default; saved.';
+        return { ok: true };
+      }
+      const hotkey = String(m.hotkey).trim();
+      const parsed = hotkey ? parseHotkey(hotkey) : {};
+      if (parsed.error) return fail(`KS205: ${parsed.error}`);
+      if (parsed.canonical && state.profiles.some((p) => p.hotkey === parsed.canonical)) {
+        return fail(`KS205: hotkey ${parsed.canonical} is already used by a profile`);
+      }
+      state.neutral_hotkey = parsed.canonical || null;
+      state.neutral_hotkey_written = true;
+      state.status = hotkey ? `Emergency hotkey set to ${hotkey}; saved.` : 'Emergency hotkey turned off; saved.';
       return { ok: true };
     }
     case 'set_defaults': {
