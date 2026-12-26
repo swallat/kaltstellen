@@ -38,8 +38,13 @@ built.
 6. **Profile assistance H1 to H8**: all assumptions confirmed as built,
    including the guessed thresholds of `Heavy` (500 MiB, 5 % CPU, 1 MiB/s)
    and the 1.5 s interval.
-7. **Optional helper**: `stop` of an elevated program is `terminate` after
-   the timeout. The protected copy in `%ProgramFiles%` and clients
+7. **Optional helper**: `stop` of an elevated program is a hard `terminate`
+   (owner, 2026-12-26). As built the helper ends it at once, without
+   waiting for `stop_timeout_s` and without honouring `on_timeout = keep`
+   (`end_elevated` in `src/engine.rs`); the wait and `keep` for elevated
+   programs described in design-optional-helper.md are not built. Open
+   follow-up: change the code to wait and honour `keep`, or change the
+   design note. The protected copy in `%ProgramFiles%` and clients
    authenticated by owner and session stay as designed.
 
 Also settled: the licence is `MIT OR Apache-2.0` (both files in the
@@ -393,7 +398,7 @@ Decided by the owner on 2026-11-24:
 
 **[decided]** (confirmed 2026-12-26): the protected copy in `%ProgramFiles%` updated by
 `kaltstellen helper install`, clients authenticated by owner and session (not
-by path), `stop` of an elevated program is `terminate` after the timeout.
+by path), `stop` of an elevated program is `terminate` (at once as built; see 2026-12-26, item 7).
 
 ## Decided by the owner on 2026-11-24
 

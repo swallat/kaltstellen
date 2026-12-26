@@ -465,7 +465,7 @@ Notepad (see above) on the allow list. Make a profile with that program as
    Switch to neutral: it responds again.
 2. Without the helper (or `act off`): the same switch reports the program as
    needing administrator rights, as before.
-3. Switch to the `stop` profile: the elevated Notepad ends after the stop timeout.
+3. Switch to the `stop` profile: the elevated Notepad ends at once.
 4. End the tray (Quit) while the elevated Notepad is frozen: it responds
    again at once, `kaltstellen status` lists nothing as frozen and neither
    the quit nor a later `kaltstellen recover` reports KS102.
