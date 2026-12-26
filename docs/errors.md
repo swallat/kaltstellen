@@ -21,7 +21,7 @@ when they apply. Codes are never renumbered or reused. The source of truth is
 | `KS112` | Minimising the windows of a process failed (W7). |
 | `KS113` | Warn-list program selected without confirmation (`--force`) (P6). |
 | `KS114` | Stopping or starting a Windows service through the background helper failed, or the helper is not there (M4e). |
-| `KS115` | `suspend` of an input-hook program without confirmation (`--force`) (P10); the code is to be added to `Code` together with the implementation. |
+| `KS115` | `suspend` of an input-hook program without confirmation (`--force`) (P10). The hook can sit in a child process, so the whole program tree is checked; the message names the suspected owner. |
 | `KS199` | Other operating-system error while handling a process. |
 | `KS201` | Configuration file could not be read. |
 | `KS202` | Configuration file is not valid TOML or has unknown keys (C3). |
@@ -52,6 +52,7 @@ when they apply. Codes are never renumbered or reused. The source of truth is
 | `KS806` | The new version did not start (`--version` or the new tray failed); the old one has been put back and, if a tray ran, started again. |
 | `KS807` | `update.json` (data directory) could not be read or written. |
 | `KS808` | The tray could not be stopped for the update (it does not know the `quit` request, is quitting already, or did not end within 30 s). Nothing was changed. |
+| `KS809` | The release is not signed, or `checksums.txt.minisig` is not valid for any key built into this version (UP1 "Signature"). Nothing was changed. Only while keys are listed in `src/update/trusted-keys.txt`. |
 | `KS901` | Logging could not be set up. |
 | `KS1001` | Installing, removing or controlling the background helper service failed (M4). |
 | `KS1002` | The background helper is not reachable: not installed, stopped, or its pipe is not served by the system account. |

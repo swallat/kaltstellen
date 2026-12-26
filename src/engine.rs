@@ -504,6 +504,40 @@ impl Run<'_> {
         }
     }
 
+    /// P10: a `suspend` of a program with a global input hook needs the same
+    /// confirmation as the warn list. The program is checked as a tree: the
+    /// hook can sit in a child with another name.
+    fn hook_confirmed(&mut self, app: &App, tree: &[ProcessInfo]) -> bool {
+        if self.options.force || app.confirmed {
+            return true;
+        }
+        let names = std::iter::once(app.exe.as_str()).chain(tree.iter().map(|p| p.name.as_str()));
+        let Some(owner) = protection::input_hook_owner(names, &self.settings.input_hook_programs)
+        else {
+            return true;
+        };
+        self.report.failed(
+            Error::new(
+                Code::InputHookUnconfirmed,
+                format!(
+                    "may hold a global input hook ({owner}); frozen, mouse or keyboard input can lag for as long as it stays frozen; set confirmed = true in its entry or use --force, or use stop"
+                ),
+            )
+            .program(&app.exe)
+            .step(Step::Suspend),
+        );
+        if self.dry {
+            self.planned(
+                Step::Suspend,
+                &app.exe,
+                Outcome::Problem,
+                "would freeze a program with an input hook, not confirmed: skipped",
+                &[],
+            );
+        }
+        false
+    }
+
     /// A7: the processes of an entry at this moment.
     fn resolve(&mut self, snapshot: &Snapshot, app: &App, step: Step) -> Vec<ProcessInfo> {
         match &app.path {
@@ -593,6 +627,7 @@ impl Run<'_> {
                 on_timeout,
                 restart_on_neutral,
                 args,
+                args_set,
                 cwd,
             } = &app.action
             else {
@@ -635,10 +670,10 @@ impl Run<'_> {
             // the entry names its own arguments.
             // Not for a program that is never restarted: its arguments may hold
             // secrets and would be written to the state file for nothing.
-            let launch = (*restart_on_neutral)
+            let launch = (*restart_on_neutral && app.aumid.is_none())
                 .then(|| process::launch_of(&processes, &app.exe, app.path.as_deref()))
                 .flatten();
-            if args.is_empty() && launch.as_ref().is_some_and(|l| !l.args_known) {
+            if args.is_empty() && !*args_set && launch.as_ref().is_some_and(|l| !l.args_known) {
                 warn!(
                     "{}: its command line cannot be read; it will be restarted without arguments",
                     app.exe
@@ -649,7 +684,8 @@ impl Run<'_> {
                 .clone()
                 .or_else(|| launch.as_ref().map(|l| l.image.clone()))
                 .or_else(|| image_of(&processes, &app.exe));
-            let args = if args.is_empty() {
+            // M8: `args = []` in the entry is a choice: no arguments.
+            let args = if args.is_empty() && !*args_set {
                 launch.map(|l| l.args).unwrap_or_default()
             } else {
                 args.clone()
@@ -694,6 +730,7 @@ impl Run<'_> {
                         restart_on_neutral: *restart_on_neutral,
                         args,
                         cwd: cwd.as_ref().map(|c| c.to_string_lossy().into_owned()),
+                        aumid: app.aumid.clone(),
                     });
                 }
                 Err(err) => self.report.failed(err),
@@ -727,8 +764,13 @@ impl Run<'_> {
                 if !self.confirmed(app, Step::Suspend) {
                     continue;
                 }
-                let processes: Vec<ProcessInfo> = self
-                    .resolve(&snapshot, app, Step::Suspend)
+                let tree = self.resolve(&snapshot, app, Step::Suspend);
+                // P10: checked on the whole tree, also in the second pass
+                // (a child that appeared meanwhile); reported once.
+                if !self.hook_confirmed(app, &tree) {
+                    continue;
+                }
+                let processes: Vec<ProcessInfo> = tree
                     .into_iter()
                     // W5: a process is suspended at most once.
                     .filter(|p| !self.is_recorded(p))
@@ -1074,7 +1116,30 @@ impl Run<'_> {
             if self.halt() {
                 return Ok(());
             }
-            let (AppAction::Start { args, cwd }, Some(path)) = (&app.action, &app.path) else {
+            let AppAction::Start { args, cwd } = &app.action else {
+                continue;
+            };
+            let Some(path) = app.path.as_ref() else {
+                // M8: a packaged program is started by its app id.
+                if let Some(aumid) = &app.aumid {
+                    if !self.resolve(&snapshot, app, Step::Start).is_empty() {
+                        continue;
+                    }
+                    if self.dry {
+                        self.planned(
+                            Step::Start,
+                            &app.exe,
+                            Outcome::Will,
+                            "will start (Store app)",
+                            &[],
+                        );
+                    } else {
+                        match process::start_app(aumid, &app.exe) {
+                            Ok(pid) => self.report.done(Step::Start, &app.exe, Some(pid)),
+                            Err(err) => self.report.failed(err),
+                        }
+                    }
+                }
                 continue;
             };
             // A frozen process counts as running (W1).
@@ -1100,6 +1165,26 @@ impl Run<'_> {
             }
         }
         for stopped in restarts {
+            if let Some(aumid) = &stopped.aumid {
+                if !snapshot.program(&stopped.exe).is_empty() {
+                    continue;
+                }
+                if self.dry {
+                    self.planned(
+                        Step::Start,
+                        &stopped.exe,
+                        Outcome::Will,
+                        "will start (Store app)",
+                        &[],
+                    );
+                    continue;
+                }
+                match process::start_app(aumid, &stopped.exe) {
+                    Ok(pid) => self.report.done(Step::Start, &stopped.exe, Some(pid)),
+                    Err(err) => self.report.failed(err),
+                }
+                continue;
+            }
             let Some(image) = stopped.image.as_deref().map(PathBuf::from) else {
                 self.report.failed(
                     Error::new(Code::StartFailed, "cannot restart: its path is unknown")
@@ -1254,6 +1339,7 @@ mod tests {
                     on_timeout: crate::config::OnTimeout::Kill,
                     restart_on_neutral: false,
                     args: Vec::new(),
+                    args_set: false,
                     cwd: None,
                 },
             ),

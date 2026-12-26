@@ -28,6 +28,11 @@ const FILES: &[(&str, &[u8], &str)] = &[
         "text/javascript; charset=utf-8",
     ),
     (
+        "js/filter.js",
+        include_bytes!("../../ui/js/filter.js"),
+        "text/javascript; charset=utf-8",
+    ),
+    (
         "js/bridge.js",
         include_bytes!("../../ui/js/bridge.js"),
         "text/javascript; charset=utf-8",
@@ -70,6 +75,7 @@ mod tests {
             assert!(get(reference).is_some(), "{reference} not embedded");
         }
         assert!(text("js/app.js").contains("from './bridge.js'"));
+        assert!(text("js/app.js").contains("from './filter.js'"));
         for (name, bytes, _) in FILES {
             // The SVG namespace is a name, not something loaded.
             let content = std::str::from_utf8(bytes)

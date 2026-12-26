@@ -49,12 +49,13 @@ fn render(doc: &DocumentMut, crlf: bool, bom: bool) -> String {
 /// of an entry changes.
 fn options_of(action: Action) -> &'static [&'static str] {
     match action {
-        Action::Start => &["args", "cwd"],
+        Action::Start => &["args", "cwd", "aumid"],
         Action::Stop => &[
             "on_timeout",
             "restart_on_neutral",
             "args",
             "cwd",
+            "aumid",
             "confirmed",
         ],
         Action::Suspend => &["trim", "confirmed"],
@@ -63,6 +64,7 @@ fn options_of(action: Action) -> &'static [&'static str] {
 }
 
 const ACTION_OPTIONS: &[&str] = &[
+    "aumid",
     "args",
     "cwd",
     "on_timeout",
@@ -357,6 +359,7 @@ impl Document {
             {
                 entry.remove("args");
                 entry.remove("cwd");
+                entry.remove("aumid");
             }
             set_keep(entry, "action", action_name(action));
             Ok(())
@@ -591,7 +594,20 @@ impl Document {
                 .get_mut(index)
                 .ok_or_else(|| format!("profile \"{profile}\" has no entry {}", index + 1))?;
             set_keep(entry, "exe", edit.exe.trim());
-            set_or_remove(entry, "path", edit.path.as_deref());
+            let aumid = edit
+                .aumid
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty());
+            set_or_remove(
+                entry,
+                "path",
+                if aumid.is_some() {
+                    None
+                } else {
+                    edit.path.as_deref()
+                },
+            );
             set_keep(entry, "action", action_name(edit.action));
             // The options the edit asks for; every other one goes.
             let mut wanted: Vec<(&str, toml_edit::Value)> = Vec::new();
@@ -600,8 +616,13 @@ impl Document {
                 Action::Stop => edit.restart_on_neutral,
                 _ => false,
             };
-            if launch {
-                if !edit.args.is_empty() {
+            if launch && let Some(aumid) = aumid {
+                wanted.push(("aumid", aumid.into()));
+            } else if launch {
+                // `args = []` only for a stop entry: a start entry has no
+                // runtime arguments to override.
+                let explicit_empty = edit.args_set && edit.action == Action::Stop;
+                if !edit.args.is_empty() || explicit_empty {
                     let args: toml_edit::Array = edit.args.iter().map(String::as_str).collect();
                     wanted.push(("args", args.into()));
                 }
@@ -725,8 +746,16 @@ pub struct EntryEdit {
     pub action: Action,
     #[serde(default)]
     pub args: Vec<String>,
+    /// M8: write `args = []` when `args` is empty (restart without
+    /// arguments instead of with those of the running process).
+    #[serde(default)]
+    pub args_set: bool,
     #[serde(default)]
     pub cwd: Option<String>,
+    /// M8: the app id of a packaged program; then the entry has no `path`,
+    /// `args` or `cwd`.
+    #[serde(default)]
+    pub aumid: Option<String>,
     #[serde(default = "kill")]
     pub on_timeout: config::OnTimeout,
     #[serde(default)]
@@ -1025,6 +1054,63 @@ hotkey = "Ctrl+Shift+Alt+F1"
     }
 
     #[test]
+    fn m8_args_set_writes_an_empty_args_list_for_a_stop_entry_and_it_round_trips() {
+        let text = "[[profile]]\nname = \"chat\"\n\n  [[profile.app]]\n  exe = \"chat.exe\"\n  action = \"stop\"\n";
+        let mut d = Document::from_text(Path::new("config.toml"), text).unwrap();
+        let mut stop = edit(Action::Stop);
+        stop.restart_on_neutral = true;
+        stop.args_set = true;
+        d.update_entry("chat", 0, &stop).unwrap();
+        assert!(d.text().contains("args = []"), "{}", d.text());
+        match &d.config().profiles[0].apps[0].action {
+            config::AppAction::Stop { args, args_set, .. } => {
+                assert!(args.is_empty());
+                assert!(*args_set);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Without the flag the key is gone again: P5 applies.
+        stop.args_set = false;
+        d.update_entry("chat", 0, &stop).unwrap();
+        assert!(!d.text().contains("args"), "{}", d.text());
+        match &d.config().profiles[0].apps[0].action {
+            config::AppAction::Stop { args_set, .. } => assert!(!*args_set),
+            other => panic!("{other:?}"),
+        }
+        // A start entry never gets `args = []`.
+        let mut start = edit(Action::Start);
+        start.path = Some("C:\\chat\\chat.exe".into());
+        start.args_set = true;
+        d.update_entry("chat", 0, &start).unwrap();
+        assert!(!d.text().contains("args"), "{}", d.text());
+    }
+
+    #[test]
+    fn m8_an_aumid_entry_has_no_path_args_or_cwd_and_round_trips() {
+        let text = "[[profile]]\nname = \"chat\"\n\n  [[profile.app]]\n  exe = \"copilot.exe\"\n  action = \"stop\"\n  restart_on_neutral = true\n  path = \"C:\\\\x\\\\copilot.exe\"\n  args = [\"-a\"]\n";
+        let mut d = Document::from_text(Path::new("config.toml"), text).unwrap();
+        let mut stop = edit(Action::Stop);
+        stop.exe = "copilot.exe".into();
+        stop.restart_on_neutral = true;
+        stop.path = Some("C:\\x\\copilot.exe".into());
+        stop.args = vec!["-a".into()];
+        stop.aumid = Some("Microsoft.Copilot_8wekyb3d8bbwe!App".into());
+        d.update_entry("chat", 0, &stop).unwrap();
+        let t = d.text();
+        assert!(
+            t.contains("aumid = \"Microsoft.Copilot_8wekyb3d8bbwe!App\""),
+            "{t}"
+        );
+        assert!(!t.contains("path") && !t.contains("args"), "{t}");
+        let app = &d.config().profiles[0].apps[0];
+        assert_eq!(
+            app.aumid.as_deref(),
+            Some("Microsoft.Copilot_8wekyb3d8bbwe!App")
+        );
+        assert!(app.path.is_none());
+    }
+
+    #[test]
     fn p6_confirmed_is_written_for_warn_list_programs() {
         let mut d = doc();
         d.add_entry("focus", "anydesk.exe", None, None, true)
@@ -1039,7 +1125,9 @@ hotkey = "Ctrl+Shift+Alt+F1"
             path: None,
             action,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
+            aumid: None,
             on_timeout: config::OnTimeout::Kill,
             restart_on_neutral: false,
             trim: None,
@@ -1066,6 +1154,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                 on_timeout: config::OnTimeout::Keep,
                 restart_on_neutral: true,
                 args: vec!["--min".into(), "a b".into()],
+                args_set: true,
                 cwd: Some(PathBuf::from("C:\\chat")),
             }
         );
@@ -1298,7 +1387,9 @@ name = "music"
             path: None,
             action: Action::Stop,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
+            aumid: None,
             on_timeout: config::OnTimeout::Keep,
             restart_on_neutral: false,
             trim: None,

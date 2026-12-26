@@ -101,20 +101,31 @@
         </div>
         <p class="hint">Or drop .exe files from Explorer onto this window.</p>
         <p class="hint">Click an action per program, or select rows to set several at once. Keys: Up and Down, 1 to 4 for the action, Space to select, Delete to remove.</p>
-        <div class="bulk-bar" id="entries-bulk" hidden>
-          <strong id="entries-count" role="status">0 selected</strong>
-          <span class="hint">For all:</span>
-          <span class="seg" id="entries-bulk-actions" role="group" aria-label="Action for the selected programs">
-            <button type="button" data-a="ignore">Ignore</button>
-            <button type="button" data-a="suspend">Freeze</button>
-            <button type="button" data-a="stop">Stop</button>
-            <button type="button" data-a="start">Start</button>
-          </span>
-          <button type="button" class="chip" id="entries-trim-on">Trim on</button>
-          <button type="button" class="chip" id="entries-trim-off">Trim off</button>
-          <span class="spacer"></span>
-          <button type="button" class="button small danger" id="entries-remove">Remove</button>
-          <button type="button" class="button small" id="entries-clear">Clear selection</button>
+        <div class="entries-tools" id="entries-tools">
+          <div class="filter-bar" id="entries-filter" role="search" aria-label="Find programs in this profile" hidden>
+            <div class="filter-top">
+              <label class="visually-hidden" for="entries-search">Search by name, path, description or publisher</label>
+              <input type="search" id="entries-search" placeholder="Search name, path, description, publisher" autocomplete="off" spellcheck="false" maxlength="200">
+              <span class="filter-count" id="entries-found" role="status" aria-live="polite"></span>
+              <button type="button" class="button small" id="entries-filter-clear" hidden>Clear filters</button>
+            </div>
+            <div class="filter-groups" id="entries-chips"></div>
+          </div>
+          <div class="bulk-bar" id="entries-bulk" hidden>
+            <strong id="entries-count" role="status">0 selected</strong>
+            <span class="hint">For all:</span>
+            <span class="seg" id="entries-bulk-actions" role="group" aria-label="Action for the selected programs">
+              <button type="button" data-a="ignore">Ignore</button>
+              <button type="button" data-a="suspend">Freeze</button>
+              <button type="button" data-a="stop">Stop</button>
+              <button type="button" data-a="start">Start</button>
+            </span>
+            <button type="button" class="chip" id="entries-trim-on">Trim on</button>
+            <button type="button" class="chip" id="entries-trim-off">Trim off</button>
+            <span class="spacer"></span>
+            <button type="button" class="button small danger" id="entries-remove">Remove</button>
+            <button type="button" class="button small" id="entries-clear">Clear selection</button>
+          </div>
         </div>
         <table class="table" id="entries">
           <caption class="visually-hidden">Programs of the profile</caption>
@@ -122,6 +133,7 @@
           <tbody></tbody>
         </table>
         <p class="undo-bar" id="entries-undo" role="status" hidden><span id="entries-undo-text"></span> <button type="button" class="button small" id="entries-undo-button">Undo</button></p>
+        <p class="hint" id="entries-nomatch" hidden>No program of this profile matches. Programs without an entry are listed below under unassigned; <em>Add program…</em> adds one.</p>
         <p class="hint" id="entries-empty" hidden>No programs yet. Programs without an entry are left as they are.</p>
 
         <div class="section-head">
@@ -303,7 +315,7 @@
               <div class="row">
                 <div><p class="label">Security</p>
                   <p class="hint">Installing, switching its roles and removing it need administrator rights (UAC). The window and tray stay unelevated. The helper only acts on programs and services that an administrator put on an allow list, and never on core Windows programs or essential services such as Windows Defender and the firewall.</p>
-                  <p class="hint">It sees program names, folders and traffic volume, not addresses, content or window titles, and keeps that in memory only. On disk it writes only its settings, a short log and the list of programs it froze. It runs from a protected copy in Program Files; use Update after a new kaltstellen version. Remove deletes the service, the copy and its settings.</p></div>
+                  <p class="hint">It sees program names, folders and traffic volume, not addresses, content or window titles, and keeps that in memory only. On disk it writes only its settings, a short log and the list of programs it froze. It runs from a protected copy in Program Files; use Update after a new kaltstellen version. Remove resumes what it froze and deletes the service, the copy and its settings.</p></div>
               </div>
               <div class="row">
                 <div><p class="label">Helper service <span class="status-pill" id="helper-pill"></span></p>
@@ -428,8 +440,14 @@
       <fieldset class="options" data-for="launch">
         <legend>Starting</legend>
         <button type="button" class="button small" id="e-detect" title="Take the path and arguments from the running program">Detect from running program</button>
+        <div id="e-cand" class="cand" hidden>
+          <div class="cand-head"><strong>Suggestions</strong> <button type="button" class="button small" id="e-cand-again">Read again</button></div>
+          <p class="hint" id="e-cand-note">Read from this computer when this dialog opened. Nothing is saved until you click Use and Save.</p>
+          <ul class="sug-list" id="e-cand-list"></ul>
+        </div>
         <label for="e-args">Arguments, one per line</label>
         <textarea id="e-args" rows="3" spellcheck="false"></textarea>
+        <p class="hint" id="e-args-note" hidden>No arguments: it restarts without the arguments it had when it was stopped.</p>
         <label for="e-cwd">Working folder</label>
         <input id="e-cwd" autocomplete="off" spellcheck="false" placeholder="optional, full path">
       </fieldset>

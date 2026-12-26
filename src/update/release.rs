@@ -9,6 +9,8 @@ use super::version::Version;
 
 /// The file with the SHA-256 sums in a release.
 pub const CHECKSUMS: &str = "checksums.txt";
+/// The minisign signature of [`CHECKSUMS`].
+pub const SIGNATURE: &str = "checksums.txt.minisig";
 
 /// A published version.
 #[derive(Debug, Clone, PartialEq, Eq)]

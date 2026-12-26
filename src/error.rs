@@ -41,6 +41,8 @@ pub enum Code {
     WarnListUnconfirmed = 113,
     /// Stopping or starting a Windows service through the helper failed (M4e).
     ServiceFailed = 114,
+    /// A program with a global input hook was frozen without confirmation (P10).
+    InputHookUnconfirmed = 115,
     /// Any other operating-system error while handling a process.
     ProcessOs = 199,
 
@@ -119,6 +121,8 @@ pub enum Code {
     UpdateRecord = 807,
     /// The tray could not be stopped for the update.
     UpdateTray = 808,
+    /// The release is not signed, or not by a trusted key.
+    UpdateSignature = 809,
 
     // 10xx: optional background helper (M4)
     /// Installing, removing or controlling the helper service failed.
@@ -157,6 +161,7 @@ impl Code {
         Code::MinimizeFailed,
         Code::WarnListUnconfirmed,
         Code::ServiceFailed,
+        Code::InputHookUnconfirmed,
         Code::ProcessOs,
         Code::ConfigRead,
         Code::ConfigSyntax,
@@ -187,6 +192,7 @@ impl Code {
         Code::UpdateStart,
         Code::UpdateRecord,
         Code::UpdateTray,
+        Code::UpdateSignature,
         Code::HelperService,
         Code::HelperUnreachable,
         Code::HelperProtocol,

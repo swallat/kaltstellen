@@ -3,6 +3,7 @@
 // memory. It is not embedded into the executable.
 
 const PROTECTED = new Set(['explorer.exe', 'csrss.exe', 'dwm.exe', 'winlogon.exe', 'svchost.exe']);
+const INPUT_HOOK = new Set(['copilotapp.exe', 'copilotapphost.exe', 'powertoys.exe', 'autohotkey64.exe']);
 const WARN = new Set(['anydesk.exe', 'teamviewer.exe', 'nvcontainer.exe', 'code.exe']);
 
 function protectionOf(exe) {
@@ -16,7 +17,8 @@ function entry(exe, action, extra = {}) {
   return {
     exe, path: null, action, args: [], cwd: null, on_timeout: 'kill',
     restart_on_neutral: false, trim: action === 'suspend' ? true : null,
-    confirmed: false, protection: protectionOf(exe), errors: [], ...extra,
+    confirmed: false, protection: protectionOf(exe), input_hook: INPUT_HOOK.has(exe.toLowerCase()), errors: [],
+    state: action === 'suspend' ? 'frozen' : action === 'start' ? 'not running' : 'running', ...extra,
   };
 }
 
@@ -261,6 +263,7 @@ function handle(message) {
         on_timeout: e.on_timeout || 'kill', restart_on_neutral: !!e.restart_on_neutral,
         trim: e.action === 'suspend' ? (e.trim ?? true) : null, confirmed: !!e.confirmed,
       });
+      profile.entries[m.index].args_set = !!e.args_set;
       state.status = `${e.exe} in "${profile.name}" changed; saved.`;
       return { ok: true };
     }
@@ -303,6 +306,16 @@ function handle(message) {
         ? `${m.added} of ${total} added to "${m.profile}". Not added: ${notAdded.join('; ')}`
         : `${m.added} program${m.added === 1 ? '' : 's'} added to "${m.profile}"; saved.`;
       return { ok: true };
+    }
+    case 'launch_candidates': {
+      const known = {
+        'chat.exe': [
+          { source: 'autostart', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized'], cwd: null, elevated: false, recommended: true },
+          { source: 'start_menu', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: [], cwd: 'C:\\Program Files\\Chat', elevated: false, recommended: false },
+          { source: 'running', also: [], name: 'chat.exe', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized', '--updated-from=4.2'], cwd: null, elevated: false, recommended: false },
+        ],
+      };
+      return { ok: true, data: { candidates: known[String(m.exe).toLowerCase()] || [], refused: false } };
     }
     case 'launch_of': {
       // Programs of the mock that "run" with arguments.

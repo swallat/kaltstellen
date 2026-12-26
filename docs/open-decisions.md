@@ -15,11 +15,13 @@ built.
    with minisign (Ed25519); the private key is an Actions secret, the
    public key is compiled into kaltstellen, which checks
    `checksums.txt.minisig` and requires it from the version that adds it.
+   Built: keys are listed in `src/update/trusted-keys.txt` (several allowed,
+   Ed25519 or SLH-DSA, for a key change), setup in [signing.md](signing.md);
+   while no key is listed nothing is required. Error `KS809`.
    Costs nothing. Known limit: whoever can change the workflow or read the
    secret can still publish a signed release, so this guards less against a
    taken-over repository account than an offline key would. Security
-   releases made by the maintenance task are signed too. Not built yet; how the client verifies Ed25519 on every supported
-   Windows version is still to be settled when it is built.
+   releases made by the maintenance task are signed too.
 2. **Signature verdicts (M2 detail 6)**: kept as built. An unknown root
    (`CERT_E_UNTRUSTEDROOT`) and the other "cannot be decided from local
    data" results stay neutral (`signature not verifiable here`), also for

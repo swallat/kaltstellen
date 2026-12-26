@@ -1,7 +1,7 @@
 # What a release must contain for the updater
 
 Implemented by `.github/workflows/release.yml` (see [releasing.md](releasing.md));
-signing is decided (minisign, 2026-12-26) but not built yet. The client side is
+signing is in [signing.md](signing.md). The client side is
 described in [spec.md](spec.md) UP1 and implemented in `src/update/`. A
 release that follows this page is picked up by every client that has the
 updater, without changing the client.
@@ -38,6 +38,7 @@ updater, without changing the client.
 | `kaltstellen-<version>-windows-aarch64.exe` | The same for ARM64. |
 | `kaltstellen-<version>-windows-x86_64-setup.exe` | The per-user setup around that executable (spec Q2, `installer/kaltstellen.iss`), for people; the updater does not use it. |
 | `kaltstellen-<version>-windows-aarch64-setup.exe` | The same for ARM64. |
+| `checksums.txt.minisig` | The minisign signature of `checksums.txt`. Required by clients that have a public key built in (`KS809` without it); see [signing.md](signing.md). |
 | `checksums.txt` | One line per file: `<sha256, 64 lower-case hex digits>  <file name>` (two spaces, `sha256sum` format). Must list every executable and setup above. |
 
 The architecture part is Rust's `std::env::consts::ARCH`. Each setup is built
@@ -61,10 +62,6 @@ at most 64 KiB, metadata at most 4 MiB.
 
 ## Optional, needs the owner
 
-- **Signing** (spec UP1 "Integrity and authenticity"): decided on
-  2026-12-26: minisign signs `checksums.txt` as `checksums.txt.minisig`
-  (private key an Actions secret). The client does not check it yet; adding
-  the file now changes nothing for existing clients.
 - foresprint additionally publishes a cosign bundle of `checksums.txt` and a
   GitHub build attestation per file; both can be added here the same way.
 

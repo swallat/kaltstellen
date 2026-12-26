@@ -43,6 +43,9 @@ pub struct Settings {
     /// L13: the hotkey that switches to `neutral` at once. `None` when the
     /// file turns it off with `""`.
     pub neutral_hotkey: Option<Hotkey>,
+    /// P10: executable names the owner marks as holding a global input hook,
+    /// in addition to the list shipped with the tool.
+    pub input_hook_programs: Vec<String>,
 }
 
 /// L13: the default of `neutral_hotkey`.
@@ -56,6 +59,7 @@ impl Default for Settings {
             stop_timeout_s: 8,
             minimize_before_suspend: true,
             neutral_hotkey: Hotkey::parse(DEFAULT_NEUTRAL_HOTKEY).ok(),
+            input_hook_programs: Vec::new(),
         }
     }
 }
@@ -135,6 +139,9 @@ pub struct App {
     pub action: AppAction,
     /// P6: the owner confirmed that this warn-list program may be touched.
     pub confirmed: bool,
+    /// M8: the app id of a packaged (Store) program. It is started by this
+    /// id, not by `path`, `args` or `cwd`, which the entry then does not have.
+    pub aumid: Option<String>,
 }
 
 impl App {
@@ -144,6 +151,7 @@ impl App {
             path,
             action,
             confirmed: false,
+            aumid: None,
         }
     }
 }
@@ -160,6 +168,10 @@ pub enum AppAction {
         restart_on_neutral: bool,
         /// Arguments and folder for the restart on `neutral`.
         args: Vec<String>,
+        /// M8: `args` is written in the file, also as `args = []`: start
+        /// with exactly these arguments, not with those the running
+        /// process had (P5). Omitted: P5 as before.
+        args_set: bool,
         cwd: Option<PathBuf>,
     },
     Suspend {
@@ -367,6 +379,7 @@ struct RawSettings {
     stop_timeout_s: Option<u32>,
     minimize_before_suspend: Option<bool>,
     neutral_hotkey: Option<Spanned<String>>,
+    input_hook_programs: Option<Vec<Spanned<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -395,6 +408,7 @@ struct RawService {
 struct RawApp {
     exe: Spanned<String>,
     path: Option<Spanned<String>>,
+    aumid: Option<Spanned<String>>,
     action: Option<Spanned<Action>>,
     args: Option<Spanned<Vec<String>>>,
     cwd: Option<Spanned<String>>,
@@ -444,6 +458,22 @@ impl Check<'_> {
                     );
                 } else {
                     settings.default_action = *action.get_ref();
+                }
+            }
+            // P10: names only, no folders.
+            for name in raw.input_hook_programs.into_iter().flatten() {
+                let text = name.get_ref().trim();
+                if text.is_empty() || text.contains(['\\', '/', ':']) {
+                    self.error(
+                        &name.span(),
+                        format!("input_hook_programs takes executable names, not \"{text}\""),
+                    );
+                } else if !settings
+                    .input_hook_programs
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(text))
+                {
+                    settings.input_hook_programs.push(text.to_owned());
                 }
             }
             settings.trim = raw.trim.unwrap_or(settings.trim);
@@ -727,9 +757,48 @@ impl Check<'_> {
             }
             let confirmed = raw.confirmed.is_some_and(Spanned::into_inner);
 
+            // M8: an entry with `aumid` is started by its app id.
+            let aumid = raw.aumid.as_ref().and_then(|a| {
+                let text = a.get_ref().trim();
+                let valid = !text.is_empty()
+                    && text.chars().count() <= 256
+                    && !text.chars().any(char::is_control);
+                if !valid {
+                    self.error(
+                        &a.span(),
+                        "aumid must be 1 to 256 characters without control characters".to_owned(),
+                    );
+                    return None;
+                }
+                Some(text.to_owned())
+            });
+            if let Some(a) = &raw.aumid {
+                if !matches!(action, Action::Start | Action::Stop)
+                    || (action == Action::Stop && !restart)
+                {
+                    self.error(
+                        &a.span(),
+                        "aumid is only valid with action = \"start\", or \"stop\" with \
+                         restart_on_neutral = true"
+                            .to_owned(),
+                    );
+                }
+                for (key, other) in [
+                    ("path", raw.path.as_ref().map(Spanned::span)),
+                    ("args", raw.args.as_ref().map(Spanned::span)),
+                    ("cwd", raw.cwd.as_ref().map(Spanned::span)),
+                ] {
+                    if let Some(span) = other {
+                        self.error(
+                            &span,
+                            format!("{key} cannot be combined with aumid (the app id starts it)"),
+                        );
+                    }
+                }
+            }
             let action = match action {
                 Action::Start => {
-                    if path.is_none() {
+                    if path.is_none() && aumid.is_none() {
                         self.error(
                             &span,
                             format!(
@@ -746,6 +815,7 @@ impl Check<'_> {
                 Action::Stop => AppAction::Stop {
                     on_timeout: raw.on_timeout.map_or(OnTimeout::Kill, Spanned::into_inner),
                     restart_on_neutral: restart,
+                    args_set: raw.args.is_some(),
                     args: raw.args.map(Spanned::into_inner).unwrap_or_default(),
                     cwd: self.absolute_path(raw.cwd.as_ref(), "cwd"),
                 },
@@ -759,6 +829,7 @@ impl Check<'_> {
                 path,
                 action,
                 confirmed,
+                aumid,
             });
         }
         apps
@@ -993,6 +1064,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                     path: None,
                     action: AppAction::Suspend { trim: true },
                     confirmed: false,
+                    aumid: None,
                 },
                 App {
                     exe: "tool.exe".into(),
@@ -1002,6 +1074,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                         cwd: Some(PathBuf::from("C:\\tools")),
                     },
                     confirmed: false,
+                    aumid: None,
                 },
                 App {
                     exe: "chat.exe".into(),
@@ -1010,9 +1083,11 @@ hotkey = "Ctrl+Shift+Alt+F1"
                         on_timeout: OnTimeout::Keep,
                         restart_on_neutral: true,
                         args: Vec::new(),
+                        args_set: false,
                         cwd: None,
                     },
                     confirmed: false,
+                    aumid: None,
                 },
             ]
         );
@@ -1038,9 +1113,11 @@ name = "a"
                     on_timeout: OnTimeout::Kill,
                     restart_on_neutral: false,
                     args: Vec::new(),
+                    args_set: false,
                     cwd: None,
                 },
                 confirmed: false,
+                aumid: None,
             }
         );
     }
@@ -1199,6 +1276,7 @@ name = "a"
                 on_timeout: OnTimeout::Kill,
                 restart_on_neutral: true,
                 args: vec!["--minimized".into()],
+                args_set: true,
                 cwd: Some(PathBuf::from("C:\\chat")),
             }
         );
@@ -1295,6 +1373,21 @@ name = "a"
         assert_eq!(rejected.code, Code::ConfigInvalid);
         let lines: Vec<_> = rejected.issues.iter().map(|i| i.line.unwrap()).collect();
         assert_eq!(lines, vec![2, 5, 7]);
+    }
+
+    #[test]
+    fn p10_input_hook_programs_setting() {
+        let l =
+            ok("[settings]\ninput_hook_programs = [\"MyTool.exe\", \"mytool.EXE\", \"other\"]\n");
+        assert_eq!(
+            l.config.settings.input_hook_programs,
+            ["MyTool.exe", "other"]
+        );
+        assert!(ok("").config.settings.input_hook_programs.is_empty());
+        let (_, message) = rejected("[settings]\ninput_hook_programs = [\"C:\\\\x\\\\a.exe\"]\n");
+        assert!(message.contains("input_hook_programs"), "{message}");
+        let (_, message) = rejected("[settings]\ninput_hook_programs = [\"\"]\n");
+        assert!(message.contains("input_hook_programs"), "{message}");
     }
 
     #[test]
@@ -1457,5 +1550,81 @@ name = "plain"
         let dir = tempfile::tempdir().unwrap();
         let rejected = load(&dir.path().join("config.toml")).unwrap_err();
         assert_eq!(rejected.code, Code::ConfigRead);
+    }
+    #[test]
+    fn m8_aumid_replaces_the_path_of_a_start_entry_and_excludes_path_args_and_cwd() {
+        let loaded = ok(r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "start"
+  aumid = "Microsoft.Copilot_8wekyb3d8bbwe!App"
+"#);
+        let app = &loaded.config.profiles[0].apps[0];
+        assert_eq!(
+            app.aumid.as_deref(),
+            Some("Microsoft.Copilot_8wekyb3d8bbwe!App")
+        );
+        assert!(app.path.is_none());
+        let with_path = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  path = 'C:\x\Copilot.exe'
+  action = "start"
+  aumid = "x!App"
+  args = ["-a"]
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            with_path
+                .issues
+                .iter()
+                .any(|e| e.message.contains("path cannot be combined"))
+        );
+        assert!(
+            with_path
+                .issues
+                .iter()
+                .any(|e| e.message.contains("args cannot be combined"))
+        );
+        let ignored = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "suspend"
+  aumid = "x!App"
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            ignored
+                .issues
+                .iter()
+                .any(|e| e.message.contains("aumid is only valid"))
+        );
+        let empty = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "start"
+  aumid = ""
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            empty
+                .issues
+                .iter()
+                .any(|e| e.message.contains("aumid must be"))
+        );
     }
 }

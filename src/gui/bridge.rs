@@ -37,10 +37,21 @@ const MAX_STOP_TIMEOUT_S: u32 = 300;
 pub trait Host {
     fn active_profile(&self) -> String;
     fn running(&self) -> Vec<Candidate>;
+    /// M7: the programs the state file records as frozen by kaltstellen, as
+    /// the entry they were frozen for (name, configured path).
+    fn frozen_entries(&self) -> Vec<(String, Option<String>)>;
     /// How the running program `exe` was started (its path and arguments),
     /// `None` if it does not run or cannot be read. With `path` only the
     /// program from that file counts.
     fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch>;
+    /// M8: the ways the program is normally started (autostart, Start menu,
+    /// the running process), ordered, one marked `recommended`. Read when
+    /// asked, never in the background.
+    fn launch_candidates(
+        &self,
+        exe: &str,
+        path: Option<&Path>,
+    ) -> Vec<crate::candidates::Candidate>;
     fn unassigned(&self, config: &Config, profile: &str) -> Vec<Unassigned>;
     fn dismiss(&self, profile: &str, exe: &str) -> Result<(), String>;
     /// Names (lower case) of the running programs that have an entry in the
@@ -218,6 +229,12 @@ pub enum Request {
     /// How the running program was started, to fill the path and arguments
     /// of a `start` entry (or of the restart of a `stop` entry).
     LaunchOf {
+        exe: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// M8: suggestions for the path, arguments and working folder of an entry.
+    LaunchCandidates {
         exe: String,
         #[serde(default)]
         path: Option<String>,
@@ -412,6 +429,11 @@ pub struct EntryView {
     pub path: Option<String>,
     pub action: &'static str,
     pub args: Vec<String>,
+    /// M8: `args` is written in the file, also when it is empty (a stop
+    /// entry then restarts with exactly these arguments).
+    pub args_set: bool,
+    /// M8: the app id of a packaged program.
+    pub aumid: Option<String>,
     pub cwd: Option<String>,
     pub on_timeout: &'static str,
     pub restart_on_neutral: bool,
@@ -419,8 +441,12 @@ pub struct EntryView {
     pub confirmed: bool,
     /// `none`, `warn` or `hard`.
     pub protection: &'static str,
+    /// P10: the name is on the shipped list of input-hook programs.
+    pub input_hook: bool,
     /// M5: markers for errors of the last switch.
     pub errors: Vec<Failure>,
+    /// M7: `running`, `frozen` or `not running`, as of the last state.
+    pub state: &'static str,
 }
 
 /// M4e: one service entry as the page shows it.
@@ -548,6 +574,7 @@ fn groups_json(groups: &crate::snapshot::Groups) -> Value {
                     "path": r.path,
                     "private_bytes": r.private_bytes,
                     "protection": protection_name(&r.exe),
+                    "input_hook": protection::is_input_hook(&r.exe),
                     "elevated": r.elevated,
                     "background": r.background,
                     "tray": r.tray,
@@ -652,20 +679,24 @@ fn protection_name(exe: &str) -> &'static str {
     }
 }
 
-fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
+fn entry_view(app: &App, errors: Vec<Failure>, state: &'static str) -> EntryView {
     let path_text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
     let mut view = EntryView {
         exe: app.exe.clone(),
         path: path_text(&app.path),
         action: "ignore",
         args: Vec::new(),
+        args_set: false,
+        aumid: app.aumid.clone(),
         cwd: None,
         on_timeout: "kill",
         restart_on_neutral: false,
         trim: None,
         confirmed: app.confirmed,
         protection: protection_name(&app.exe),
+        input_hook: protection::is_input_hook(&app.exe),
         errors,
+        state,
     };
     match &app.action {
         AppAction::Start { args, cwd } => {
@@ -677,9 +708,11 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
             on_timeout,
             restart_on_neutral,
             args,
+            args_set,
             cwd,
         } => {
             view.action = "stop";
+            view.args_set = *args_set;
             view.on_timeout = if *on_timeout == OnTimeout::Keep {
                 "keep"
             } else {
@@ -798,6 +831,11 @@ pub struct Bridge<H: Host> {
     /// M5: the open errors of the last switch as the tray reported them
     /// at the last refresh (`get_state`, the end of a switch).
     last_switch: Option<LastSwitch>,
+    /// M7: names (lower case) of the programs running at the last refresh
+    /// and the entries the state file records as frozen; read with the
+    /// markers (`get_state`, the end of a switch), not with every reply.
+    running_names: std::collections::HashSet<String>,
+    frozen: Vec<(String, Option<String>)>,
     /// U4: whether the running tray had automatic switching paused at the
     /// last refresh; `None` without a tray or while it has no triggers
     /// (then `settings.json` is shown).
@@ -825,6 +863,8 @@ impl<H: Host> Bridge<H> {
             helper_checking: false,
             snapshot: None,
             last_switch: None,
+            running_names: std::collections::HashSet::new(),
+            frozen: Vec::new(),
             tray_paused: None,
             held_back: None,
             dropped: Vec::new(),
@@ -866,7 +906,14 @@ impl<H: Host> Bridge<H> {
                                 &app.exe,
                                 app.path.as_deref(),
                             );
-                            entry_view(app, errors)
+                            let path = app.path.as_ref().map(|p| p.to_string_lossy());
+                            let state = model::program_state(
+                                &app.exe,
+                                path.as_deref(),
+                                &self.running_names,
+                                &self.frozen,
+                            );
+                            entry_view(app, errors, state)
                         })
                         .collect(),
                     triggers: p.triggers.iter().map(|t| t.text()).collect(),
@@ -1257,6 +1304,48 @@ impl<H: Host> Bridge<H> {
                     None => json!({"found": false}),
                 }))
             }
+            Request::LaunchCandidates { exe, path } => {
+                check_text(&[&exe])?;
+                if let Some(path) = &path {
+                    check_text(&[path])?;
+                    if !Path::new(path).is_absolute() {
+                        return Err("the path must be a full path".to_owned());
+                    }
+                }
+                let exe = exe.trim();
+                if exe.is_empty() || protection::of(exe) == Protection::Hard {
+                    // Nothing is read for a hard-protected program (P6).
+                    return Ok(Some(json!({"candidates": [], "refused": !exe.is_empty()})));
+                }
+                let list = self
+                    .host
+                    .launch_candidates(exe, path.as_deref().map(Path::new));
+                let fits = |c: &crate::candidates::Candidate| {
+                    c.args.len() <= 64
+                        && c.args
+                            .iter()
+                            .all(|a| a.len() <= MAX_TEXT && !a.chars().any(char::is_control))
+                };
+                let candidates: Vec<_> = list
+                    .iter()
+                    .filter(|c| fits(c))
+                    .take(64)
+                    .map(|c| {
+                        json!({
+                            "source": c.source.id(),
+                            "also": c.also.iter().map(|s| s.id()).collect::<Vec<_>>(),
+                            "name": c.name,
+                            "path": c.path.to_string_lossy(),
+                            "args": c.args,
+                            "cwd": c.cwd.as_ref().map(|d| d.to_string_lossy().into_owned()),
+                            "elevated": c.elevated,
+                            "recommended": c.recommended,
+                            "aumid": c.aumid,
+                        })
+                    })
+                    .collect();
+                Ok(Some(json!({"candidates": candidates, "refused": false})))
+            }
             Request::AddEntry {
                 profile,
                 exe,
@@ -1301,8 +1390,16 @@ impl<H: Host> Bridge<H> {
                 let mut texts = vec![profile.as_str(), entry.exe.as_str()];
                 texts.extend(entry.path.as_deref());
                 texts.extend(entry.cwd.as_deref());
+                texts.extend(entry.aumid.as_deref());
                 texts.extend(entry.args.iter().map(String::as_str));
                 check_text(&texts)?;
+                if entry
+                    .aumid
+                    .as_deref()
+                    .is_some_and(|a| a.chars().count() > 256)
+                {
+                    return Err("the app id is too long".to_owned());
+                }
                 if entry.args.len() > 64 {
                     return Err("too many arguments".to_owned());
                 }
@@ -1358,7 +1455,7 @@ impl<H: Host> Bridge<H> {
                     return Err(format!("at most {MAX_DROPPED} files at once"));
                 }
                 let mut files = Vec::new();
-                let mut refused = Vec::new();
+                let mut refused = Vec::<String>::new();
                 for path in dropped {
                     match model::check_dropped(&path, MAX_TEXT) {
                         Ok(found) => files.push(json!({
@@ -1366,7 +1463,8 @@ impl<H: Host> Bridge<H> {
                             "protection": protection_name(&found.exe),
                             "exe": found.exe,
                         })),
-                        Err(reason) => refused.push(reason),
+                        // Bounded, so the page can send it back in `drop_done`.
+                        Err(reason) => refused.push(reason.chars().take(150).collect()),
                     }
                 }
                 Ok(Some(json!({"files": files, "refused": refused})))
@@ -1832,6 +1930,14 @@ impl<H: Host> Bridge<H> {
     /// tray that did not answer in time leaves the last known ones. U4:
     /// the same for automatic switching.
     fn refresh_tray(&mut self) {
+        // M7: the same moments as the markers (no timer, no watcher).
+        self.running_names = self
+            .host
+            .running()
+            .into_iter()
+            .map(|c| c.exe.to_lowercase())
+            .collect();
+        self.frozen = self.host.frozen_entries();
         if let Ok(status) = self.host.tray_status() {
             self.tray_paused = status
                 .as_ref()
@@ -1949,12 +2055,35 @@ mod tests {
                 protection: protection::of("anydesk.exe"),
             }]
         }
+        fn frozen_entries(&self) -> Vec<(String, Option<String>)> {
+            vec![("frozen.exe".into(), Some(r"C:\apps\frozen.exe".into()))]
+        }
         fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch> {
             (exe == "anydesk.exe" && path.is_none()).then(|| crate::process::Launch {
                 image: PathBuf::from(r"C:\Tools\AnyDesk\anydesk.exe"),
                 args: vec!["--tray".into(), "two words".into()],
                 args_known: true,
             })
+        }
+        fn launch_candidates(
+            &self,
+            exe: &str,
+            _path: Option<&Path>,
+        ) -> Vec<crate::candidates::Candidate> {
+            if exe != "anydesk.exe" {
+                return Vec::new();
+            }
+            vec![crate::candidates::Candidate {
+                source: crate::candidates::Source::Autostart,
+                also: vec![crate::candidates::Source::StartMenu],
+                name: "AnyDesk".into(),
+                path: PathBuf::from(r"C:\Tools\AnyDesknydesk.exe"),
+                args: vec!["--tray".into()],
+                cwd: None,
+                elevated: false,
+                recommended: true,
+                aumid: None,
+            }]
         }
         fn traffic(&self, _seconds: u32) -> Option<Vec<crate::helper::events::Usage>> {
             Some(vec![crate::helper::events::Usage {
@@ -2340,6 +2469,11 @@ mod tests {
         let reply = send(&mut b, json!({"v": 1, "id": 1, "type": "running"}));
         assert_eq!(errors(&reply), json!([]));
         let reply = send(&mut b, json!({"v": 1, "id": 2, "type": "get_state"}));
+        // M7: every entry carries the state of its program.
+        assert_eq!(
+            reply["state"]["profiles"][0]["entries"][0]["state"],
+            "not running"
+        );
         assert_eq!(
             errors(&reply),
             json!([{"code": "KS105", "label": "freeze failed",
@@ -2951,6 +3085,39 @@ mod tests {
             json!({"v": 1, "id": 4, "type": "compare", "a": "focus", "b": "nope"}),
         );
         assert_eq!(unknown["ok"], false);
+    }
+
+    #[test]
+    fn m8_launch_candidates_lists_suggestions_and_checks_its_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut b, _fake) = bridge(&dir);
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 1, "type": "launch_candidates", "exe": "anydesk.exe"}),
+        );
+        let data = &reply["data"];
+        assert_eq!(data["candidates"][0]["source"], "autostart", "{reply}");
+        assert_eq!(data["candidates"][0]["also"][0], "start_menu");
+        assert_eq!(data["candidates"][0]["args"][0], "--tray");
+        assert_eq!(data["candidates"][0]["recommended"], true);
+        // Unknown program: an empty list, not an error.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 2, "type": "launch_candidates", "exe": "other.exe"}),
+        );
+        assert_eq!(reply["data"]["candidates"].as_array().unwrap().len(), 0);
+        // A hard-protected program is refused without reading anything.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 3, "type": "launch_candidates", "exe": "lsass.exe"}),
+        );
+        assert_eq!(reply["data"]["refused"], true, "{reply}");
+        // A path that is not a full path is an error.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 4, "type": "launch_candidates", "exe": "anydesk.exe", "path": "x.exe"}),
+        );
+        assert_eq!(reply["ok"], false, "{reply}");
     }
 
     #[test]

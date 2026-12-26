@@ -71,6 +71,9 @@ pub struct Stopped {
     pub args: Vec<String>,
     #[serde(default)]
     pub cwd: Option<String>,
+    /// M8: the app id of a packaged program, started again through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aumid: Option<String>,
 }
 
 /// The state file in kaltstellen's data directory.
@@ -191,6 +194,7 @@ mod tests {
                 restart_on_neutral: true,
                 args: Vec::new(),
                 cwd: None,
+                aumid: None,
             }],
             stopped_services: vec!["Spooler".into()],
         }

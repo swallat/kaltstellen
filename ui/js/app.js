@@ -3,6 +3,7 @@
 // the state goes into the DOM as text, never as markup.
 
 import { connect, request, requestWithFiles, notify, onEvent } from './bridge.js';
+import { GROUPS, emptyFilter, isEmpty, wordsOf, filterEntries, chipCounts, visibleChips, keepShown } from './filter.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -219,6 +220,7 @@ function optionsText(e) {
   if (e.cwd) parts.push(`in ${e.cwd}`);
   if (e.confirmed) parts.push('confirmed');
   if (e.protection === 'warn' && !e.confirmed && e.action !== 'ignore' && e.action !== 'start') parts.push('needs confirmation');
+  else if (entryHookRisk(e, e.action) && !e.confirmed) parts.push('input hook: needs confirmation');
   return parts.join(' · ');
 }
 
@@ -434,6 +436,7 @@ function showAbout(holder, v) {
   holder.replaceChildren(...children);
   holder.title = aboutTitle(v);
   if (!v.pending) holder.classList.add('loaded');
+  if (holder.closest('#entries')) markTexts(holder.parentElement);
 }
 
 /** Asks the host about `programs` in requests below the size limit;
@@ -529,9 +532,13 @@ function renderDetail() {
     entrySel.clear();
     entryLast = null;
     clearUndo();
+    clearFilter();
   }
-  const keys = new Set(profile.entries.map(entryKey));
-  for (const key of [...entrySel]) if (!keys.has(key)) entrySel.delete(key);
+  // M7: only the shown rows can be marked.
+  const shown = shownEntries(profile);
+  const shownKeys = new Set(shown.map((x) => entryKey(x.entry)));
+  const kept = keepShown(entrySel, shownKeys);
+  for (const key of [...entrySel]) if (!kept.has(key)) entrySel.delete(key);
   // A refresh must not take the focus from the control being used.
   const active = document.activeElement;
   const inTable = active && $('entries').contains(active) ? active : null;
@@ -542,14 +549,17 @@ function renderDetail() {
       : inTable.dataset.x ? `[data-x="${inTable.dataset.x}"]` : null,
   } : null;
   entryRemember(profile.entries);
-  const rows = profile.entries.map((e, index) => entryRow(e, index));
+  const rows = shown.map(({ entry, index }) => entryRow(entry, index));
   $('entries').tBodies[0].replaceChildren(...rows);
+  markTexts($('entries').tBodies[0]);
   if (focusAt) entryFocus(focusAt.key, focusAt.selector);
-  renderEntryBulk(profile);
+  renderFilter(profile, shown.length);
+  renderEntryBulk(shown.length);
   loadIcons($('entries'));
   loadAbout($('entries'));
   $('entries').hidden = rows.length === 0;
-  $('entries-empty').hidden = rows.length !== 0;
+  $('entries-empty').hidden = profile.entries.length !== 0;
+  $('entries-nomatch').hidden = !(profile.entries.length > 0 && rows.length === 0);
   renderUnassigned();
 }
 
@@ -577,8 +587,124 @@ function entryRemember(entries) {
   }
 }
 
+// Search and filter chips (M7) -------------------------------------------------
+
+/** Not saved; kept while the same profile stays shown. */
+let entryFilter = emptyFilter();
+
+function clearFilter() {
+  entryFilter = emptyFilter();
+  $('entries-search').value = '';
+}
+
+const aboutOfEntry = (e) => aboutCache.get(aboutKey(e.exe, e.path)) || null;
+
+/** The entries that pass the filter, each with its place in the profile
+ * (the edit dialog and `update_entry` use that index). */
+function shownEntries(profile) {
+  const all = profile.entries.map((entry, index) => ({ entry, index }));
+  if (isEmpty(entryFilter)) return all;
+  const pass = new Set(filterEntries(profile.entries, entryFilter, aboutOfEntry));
+  return all.filter(({ entry }) => pass.has(entry));
+}
+
+function renderFilter(profile, shownCount) {
+  const total = profile.entries.length;
+  $('entries-filter').hidden = total === 0;
+  const filtered = !isEmpty(entryFilter);
+  $('entries-found').textContent = filtered ? `${shownCount} of ${total} programs` : `${total} program${total === 1 ? '' : 's'}`;
+  $('entries-filter-clear').hidden = !filtered;
+  const counts = chipCounts(profile.entries);
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.chip : null;
+  const groups = GROUPS.map((group) => {
+    const chips = visibleChips(group, profile.entries).map(([id, label]) => {
+      const on = entryFilter.chips[group.id].has(id);
+      const count = counts.get(`${group.id}:${id}`);
+      return el('button', {
+        type: 'button', class: 'chip', 'data-chip': `${group.id}:${id}`, 'aria-pressed': String(on),
+        title: `${label}: ${count} of ${total} programs`,
+      }, label, el('span', { class: 'chip-count', text: String(count) }));
+    });
+    return el('span', { class: 'filter-group', role: 'group', 'aria-label': group.label },
+      el('span', { class: 'filter-label', 'aria-hidden': 'true', text: group.label }), ...chips);
+  });
+  $('entries-chips').replaceChildren(...groups);
+  if (focused) {
+    const again = $('entries-chips').querySelector(`[data-chip="${focused}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+/** Marks the search words in what the rows show, as text nodes between
+ * `mark` elements (never as markup). */
+function markTexts(root) {
+  const words = wordsOf(entryFilter.text);
+  if (words.length === 0) return;
+  const pattern = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  for (const part of root.querySelectorAll('.exe, .path, .about')) {
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      if (node.parentElement.closest('mark')) continue;
+      const pieces = node.data.split(pattern);
+      if (pieces.length < 2) continue;
+      node.replaceWith(...pieces.map((piece, i) => (i % 2 === 1 ? el('mark', { text: piece }) : document.createTextNode(piece))).filter((n) => n.data !== ''));
+    }
+  }
+}
+
+function setFilterText(text) {
+  entryFilter.text = text;
+  render();
+}
+
+$('entries-search').addEventListener('input', (event) => setFilterText(event.target.value));
+$('entries-chips').addEventListener('click', (event) => {
+  const chip = event.target.closest('[data-chip]');
+  if (!chip) return;
+  const [group, id] = chip.dataset.chip.split(':');
+  const set = entryFilter.chips[group];
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+  render();
+});
+$('entries-filter-clear').addEventListener('click', () => {
+  clearFilter();
+  render();
+  $('entries-search').focus();
+});
+/** Esc clears the text, a second Esc the chips; Down goes to the first row. */
+$('entries-filter').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (entryFilter.text !== '') {
+      $('entries-search').value = '';
+      setFilterText('');
+    } else if (Object.values(entryFilter.chips).some((set) => set.size > 0)) {
+      clearFilter();
+      render();
+    }
+  } else if (event.key === 'ArrowDown' && event.target === $('entries-search')) {
+    const first = $('entries').tBodies[0].rows[0];
+    if (first) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !$('entries-filter').hidden && view === 'profile') {
+    event.preventDefault();
+    $('entries-search').focus();
+    $('entries-search').select();
+  }
+});
+
 const entryTouches = (action) => action === 'stop' || action === 'suspend';
-const entryNeedsConfirm = (e, action) => e.protection === 'warn' && entryTouches(action) && !e.confirmed;
+// P10: freezing a program with a global input hook needs a yes as well.
+const entryHookRisk = (e, action) => !!e.input_hook && action === 'suspend';
+const entryNeedsConfirm = (e, action) => ((e.protection === 'warn' && entryTouches(action)) || entryHookRisk(e, action)) && !e.confirmed;
 
 /** The whole entry as `update_entry` takes it, with `change` applied. */
 function entryPayload(e, change = {}) {
@@ -587,6 +713,8 @@ function entryPayload(e, change = {}) {
     path: e.path || null,
     action: e.action,
     args: e.args,
+    args_set: !!e.args_set,
+    aumid: e.aumid || null,
     cwd: e.cwd || null,
     on_timeout: e.on_timeout,
     restart_on_neutral: e.restart_on_neutral,
@@ -614,15 +742,25 @@ function entryChips(e) {
     chips.push(chip('keep', 'Keep if it hangs', e.on_timeout === 'keep', 'Leave it running and report when it does not close in time'));
     chips.push(chip('restart', 'Restart on neutral', e.restart_on_neutral, 'Start it again when Neutral is applied'));
   }
+  if (e.aumid) chips.push(el('span', { class: 'chip static', title: e.aumid, text: 'Store app' }));
   if (e.action === 'start' && e.args.length) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `Arguments: ${e.args.join(' ')}` }));
   if (e.action === 'start' && e.cwd) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `In ${e.cwd}` }));
-  if (e.protection === 'warn' && entryTouches(e.action)) {
-    const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, 'On the warn list: kaltstellen touches it only after you confirm');
+  if ((e.action === 'start' || (e.action === 'stop' && e.restart_on_neutral)) && suggestionHints.has(`${current().name}\n${entryKey(e)}`)) {
+    chips.push(el('span', { class: 'hint', title: 'Open Details to see where it is normally started from', text: 'Suggestions available' }));
+  }
+  if ((e.protection === 'warn' && entryTouches(e.action)) || entryHookRisk(e, e.action)) {
+    const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, e.protection === 'warn' ? 'On the warn list: kaltstellen touches it only after you confirm' : 'May hold a global input hook: frozen, mouse or keyboard input can lag. Stop is safer. Confirm to freeze it anyway');
     if (e.confirmed) confirm.setAttribute('aria-disabled', 'true');
     chips.push(confirm);
   }
   return chips.length ? chips : [el('span', { class: 'hint', text: '–' })];
 }
+
+/** M7: the state of the program, as a small tag after the name (a running
+ * program needs none). */
+const stateTag = (e) => (e.state === 'frozen' || e.state === 'not running'
+  ? el('span', { class: `state-tag ${e.state === 'frozen' ? 'frozen' : 'idle'}`, text: e.state })
+  : null);
 
 function entryRow(e, index) {
   const key = entryKey(e);
@@ -639,7 +777,7 @@ function entryRow(e, index) {
   return el('tr', { 'data-key': key, tabindex: '0', class: [e.errors.length ? 'failed' : '', entrySel.has(key) ? 'selected' : ''].join(' ').trim() || null },
     el('td', { class: 'mark' }, mark),
     el('td', {}, el('div', { class: 'program' }, programIcon(e.exe, e.path),
-      el('span', { class: 'names' }, el('span', { class: 'exe', text: e.exe }), programAbout(e.exe, e.path), e.path ? el('span', { class: 'path', text: e.path }) : null,
+      el('span', { class: 'names' }, el('span', { class: 'exe', text: e.exe }), stateTag(e), programAbout(e.exe, e.path), e.path ? el('span', { class: 'path', text: e.path }) : null,
         e.protection === 'warn' ? el('span', { class: 'protection warn', text: 'warn list' }) : null,
         ...e.errors.map(failureMarker)))),
     el('td', {}, segment),
@@ -656,7 +794,7 @@ function entryFocus(key, selector) {
 }
 
 function entryMark(key, on, range) {
-  const order = current().entries.map(entryKey);
+  const order = shownEntries(current()).map((x) => entryKey(x.entry));
   if (range && entryLast !== null && order.includes(entryLast)) {
     const [a, b] = [order.indexOf(entryLast), order.indexOf(key)].sort((x, y) => x - y);
     for (const k of order.slice(a, b + 1)) entrySel.add(k);
@@ -667,13 +805,13 @@ function entryMark(key, on, range) {
   entryFocus(key, 'input');
 }
 
-function renderEntryBulk(profile) {
+function renderEntryBulk(shownCount) {
   const n = entrySel.size;
   $('entries-bulk').hidden = n === 0;
-  $('entries-count').textContent = `${n} selected`;
+  $('entries-count').textContent = isEmpty(entryFilter) ? `${n} selected` : `${n} selected of the shown`;
   const all = $('entries-all');
-  all.checked = n > 0 && n === profile.entries.length;
-  all.indeterminate = n > 0 && n < profile.entries.length;
+  all.checked = n > 0 && n === shownCount;
+  all.indeterminate = n > 0 && n < shownCount;
 }
 
 const entriesOf = (keys) => keys.map((k) => current().entries.find((e) => entryKey(e) === k)).filter(Boolean);
@@ -710,10 +848,17 @@ async function entrySet(keys, change) {
   const allowed = new Set();
   if (needs.length) {
     const verb = change.action === 'suspend' ? 'freeze' : 'close';
-    const text = needs.length === 1
-      ? `${needs[0].exe} is on the warn list (remote access, drivers, security or developer tools). Let kaltstellen ${verb} it?`
-      : `${needs.map((e) => e.exe).join(', ')} are on the warn list (remote access, drivers, security or developer tools). Let kaltstellen ${verb} them?`;
-    if (await confirmDialog('Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
+    const hook = needs.every((e) => e.protection !== 'warn');
+    const why = hook
+      ? 'may hold a global keyboard or mouse hook; while it is frozen, mouse or keyboard input can lag. Stopping it is safer.'
+      : 'on the warn list (remote access, drivers, security or developer tools).';
+    const mixed = !hook && needs.some((e) => e.protection !== 'warn');
+    const text = mixed
+      ? `${needs.map((e) => e.exe).join(', ')}: some are on the warn list (remote access, drivers, security or developer tools), some may hold a global input hook (frozen, input can lag). Let kaltstellen ${verb} them?`
+      : needs.length === 1
+        ? `${needs[0].exe} ${hook ? why : `is ${why}`} Let kaltstellen ${verb} it?`
+        : `${needs.map((e) => e.exe).join(', ')} ${hook ? `may hold global input hooks; frozen, input can lag.` : `are ${why}`} Let kaltstellen ${verb} them?`;
+    if (await confirmDialog(hook ? 'Input hook' : mixed ? 'Warn list and input hook' : 'Warn list', text, 'Confirm')) for (const e of needs) allowed.add(entryKey(e));
   }
   for (const e0 of todo) {
     const key = entryKey(e0);
@@ -744,6 +889,25 @@ async function entrySet(keys, change) {
 /** How the running program of entry `e` was started: `{path, args}`, or
  * `null` if it does not run or cannot be read. Only its own file counts when
  * the entry has a path. */
+/** M8: programs whose dialog found a suggestion that differs from the entry
+ * (profile and entry key); the row shows a hint for them. Kept while the
+ * window is open; nothing is read for the rows (the dialog reads). */
+const suggestionHints = new Set();
+
+const sourceLabel = {
+  autostart: 'Autostart',
+  start_menu: 'Start menu',
+  running: 'Running process (as it runs now)',
+  store: 'Store app (started by its app id)',
+};
+
+/** The command line of a suggestion as text. */
+function candidateLine(c) {
+  if (c.aumid) return c.aumid;
+  const quote = (a) => (/[\s"]/.test(a) || a === '' ? `"${a.replace(/"/g, '\\"')}"` : a);
+  return [c.path, ...c.args.map(quote)].join(' ');
+}
+
 async function detectLaunch(e) {
   const reply = await call('launch_of', { exe: e.exe, path: e.path || null });
   return reply.ok && reply.data && reply.data.found ? reply.data : null;
@@ -794,7 +958,7 @@ async function entryRemove(keys) {
     $('entries-undo-text').textContent = removed.length === 1 ? `${removed[0].exe} removed from "${name}".` : `${removed.length} programs removed from "${name}".`;
     $('entries-undo').hidden = false;
     undoTimer = setTimeout(clearUndo, 10000);
-    renderEntryBulk(current());
+    renderEntryBulk(shownEntries(current()).length);
     // The list got shorter: keep the keyboard where it was.
     const rows = [...$('entries').tBodies[0].rows];
     if (rows.length) rows[Math.min(rows.length - 1, Math.max(0, entryRemovedAt(profile, removed[0])))].focus({ preventScroll: true });
@@ -827,7 +991,7 @@ async function entryUndo() {
 $('entries-undo-button').addEventListener('click', entryUndo);
 $('entries-all').addEventListener('change', (event) => {
   entrySel.clear();
-  if (event.target.checked) for (const e of current().entries) entrySel.add(entryKey(e));
+  if (event.target.checked) for (const { entry } of shownEntries(current())) entrySel.add(entryKey(entry));
   render();
 });
 $('entries-clear').addEventListener('click', () => {
@@ -1290,7 +1454,7 @@ async function takeOver(row) {
   const from = other.entries.find((e) => sameProgram(e, row));
   if (!from) return;
   const edit = {
-    exe: from.exe, path: from.path, action: from.action, args: from.args, cwd: from.cwd,
+    exe: from.exe, path: from.path, action: from.action, args: from.args, args_set: !!from.args_set, aumid: from.aumid || null, cwd: from.cwd,
     on_timeout: from.on_timeout, restart_on_neutral: from.restart_on_neutral,
     trim: from.trim, confirmed: from.confirmed,
   };
@@ -1432,7 +1596,7 @@ function snapRows() {
 
 function snapSetDefaults() {
   for (const row of snap.data.held) {
-    if (!snap.choices.has(snapKey(row))) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' });
+    if (!snap.choices.has(snapKey(row))) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' || !!row.input_hook });
   }
 }
 
@@ -1443,7 +1607,7 @@ function snapEverything() {
   // and the filters (Heavy only, Tray icon only) count. What kaltstellen
   // holds keeps its action either way.
   for (const row of snap.data.running) if (snapShown(row)) set(row, row.path && !row.elevated ? 'start' : 'ignore');
-  for (const row of snap.data.held) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' });
+  for (const row of snap.data.held) snap.choices.set(snapKey(row), { action: row.held, confirmed: row.protection === 'warn' || !!row.input_hook });
   // A warn-list program is not stopped without its own confirmation (P6).
   for (const row of snap.data.seen) if (row.protection !== 'warn' && snapShown(row)) set(row, 'stop');
 }
@@ -1460,7 +1624,7 @@ const snapKindId = (row) => (row.kind && row.kind.known ? row.kind.id : 'unknown
  * rows once, like the bulk bar. Warn-list programs are not changed for
  * Freeze or Stop (they need their own confirmation, P6). */
 /** Rows a Freeze or Stop for a whole kind leaves alone. */
-const snapLocked = (row) => row.protection === 'warn' || row.elevated;
+const snapLocked = (row) => row.protection === 'warn' || row.input_hook || row.elevated;
 
 function snapRenderKinds() {
   const panel = $('snapshot-kinds');
@@ -1482,13 +1646,15 @@ function snapRenderKinds() {
     ...lines.map((kind) => el('div', { class: 'kind-line' },
       el('span', { class: 'kind-name' }, el('strong', { text: kind.id === 'unknown' ? `Unknown kind (${kind.rows.length})` : `All ${kind.plural} (${kind.rows.length})` }),
         el('span', { class: 'hint', text: kind.rows.map((r) => r.exe).join(', ') }),
-        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list or higher integrity).` }) : null),
+        kind.rows.some(snapLocked) ? el('span', { class: 'hint', text: `${kind.rows.filter(snapLocked).length} of them keep their choice for Freeze or Stop (warn list, higher integrity) or for Freeze (input hook).` }) : null),
       el('span', { class: 'seg', role: 'group', 'aria-label': `Choice for all ${kind.plural}` },
         ...snapshotChoices.map(([value, label]) => el('button', {
           type: 'button', 'data-a': value, 'aria-label': `${label}, all ${kind.plural}`, text: snapShort[value],
           onclick: () => {
             const keys = kind.rows
               .filter((r) => !(r.protection === 'warn' && (value === 'suspend' || value === 'stop')))
+              // P10: a program with an input hook is not frozen in bulk.
+              .filter((r) => !(r.input_hook && value === 'suspend'))
               .map(snapKey);
             snapSet(keys, value, null);
           },
@@ -1559,7 +1725,7 @@ function snapTable(title, rows, note) {
     const confirm = el('input', { type: 'checkbox', 'aria-label': `I confirm for ${row.exe}` });
     confirm.checked = choice.confirmed;
     const confirmCell = el('label', { class: 'inline' }, confirm, ' I confirm');
-    const needsConfirm = (action) => row.protection === 'warn' && (action === 'suspend' || action === 'stop');
+    const needsConfirm = (action) => (row.protection === 'warn' && (action === 'suspend' || action === 'stop')) || (!!row.input_hook && action === 'suspend');
     confirmCell.hidden = !needsConfirm(current);
     confirm.addEventListener('change', () => {
       snap.choices.set(key, { action: current, confirmed: confirm.checked });
@@ -1615,7 +1781,7 @@ function snapChosen() {
     const withPath = choice.action === 'start' || names.get(row.exe.toLowerCase()) > 1;
     return {
       exe: row.exe, path: withPath && row.path ? row.path : null, action: choice.action, confirmed: choice.confirmed,
-      on_timeout: snapKeeps(row, choice.action) ? 'keep' : null, warn: row.protection === 'warn',
+      on_timeout: snapKeeps(row, choice.action) ? 'keep' : null, warn: row.protection === 'warn', hook: !!row.input_hook,
     };
   });
 }
@@ -1748,7 +1914,7 @@ $('snapshot-suggestions').addEventListener('click', () => {
   // Only rows that have a suggestion and no choice yet; a suggestion is
   // a pre-selected choice, never an entry the owner did not see.
   for (const row of snapRows()) {
-    if (!row.suggestion || row.protection !== 'none' || !snapShown(row)) continue;
+    if (!row.suggestion || row.protection !== 'none' || row.input_hook || !snapShown(row)) continue;
     const key = snapKey(row);
     const now = snap.choices.get(key);
     if (now && now.action !== 'none') continue;
@@ -1804,9 +1970,9 @@ $('snapshot-everything').addEventListener('click', () => {
 $('snapshot-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const entries = snapChosen();
-  const unconfirmed = entries.find((e) => e.warn && (e.action === 'stop' || e.action === 'suspend') && !e.confirmed);
+  const unconfirmed = entries.find((e) => ((e.warn && (e.action === 'stop' || e.action === 'suspend')) || (e.hook && e.action === 'suspend')) && !e.confirmed);
   if (unconfirmed) {
-    $('snapshot-error').textContent = `${unconfirmed.exe} is on the warn list: tick "I confirm" or choose another action.`;
+    $('snapshot-error').textContent = `${unconfirmed.exe} is on the warn list or may hold an input hook: tick "I confirm" or choose another action.`;
     return;
   }
   const payload = entries.map(({ exe, path, action, confirmed, on_timeout }) => ({ exe, path, action, confirmed, on_timeout }));
@@ -1824,6 +1990,10 @@ $('snapshot-form').addEventListener('submit', async (event) => {
     }
   } else {
     reply = await call('add_entries', { profile: snap.profile, entries: payload });
+    if (reply.ok) {
+      clearFilter();
+      render();
+    }
     if (reply.ok) $('snapshot-dialog').close();
   }
   if (!reply.ok) $('snapshot-error').textContent = reply.error;
@@ -1942,13 +2112,78 @@ function showOptions() {
   form.querySelector('[data-for="launch"]').hidden = !(action === 'start' || (action === 'stop' && restart));
   form.querySelector('[data-for="suspend"]').hidden = action !== 'suspend';
   const warn = entry && entry.protection === 'warn' && (action === 'stop' || action === 'suspend');
-  form.querySelector('[data-for="confirm"]').hidden = !warn;
-  $('e-warn').textContent = warn ? `${$('e-exe').value} is on the warn list (remote access, drivers, security or developer tools).` : '';
+  const hook = entry && entryHookRisk(entry, action);
+  form.querySelector('[data-for="confirm"]').hidden = !(warn || hook);
+  $('e-warn').textContent = warn
+    ? `${$('e-exe').value} is on the warn list (remote access, drivers, security or developer tools).`
+    : hook ? `${$('e-exe').value} may hold a global input hook: while it is frozen, mouse or keyboard input can lag. Stop is safer.` : '';
+}
+
+/** M8: reads the suggestions for the program of the open dialog and lists
+ * them. Only on the owner's action: the dialog opening and `Read again`. */
+async function loadCandidates() {
+  const box = $('e-cand');
+  const exe = $('e-exe').value.trim();
+  const action = $('e-action').value;
+  const wants = exe && (action === 'start' || (action === 'stop' && $('e-restart').checked));
+  box.hidden = !wants;
+  if (!wants) return;
+  const list = $('e-cand-list');
+  list.replaceChildren();
+  $('e-cand-note').textContent = 'Reading…';
+  const reply = await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true });
+  // The dialog may have moved on to another entry meanwhile.
+  if ($('e-exe').value.trim() !== exe) return;
+  const data = reply.ok ? reply.data : { candidates: [], refused: false };
+  list.replaceChildren();
+  if (data.refused) {
+    $('e-cand-note').textContent = `${exe} is protected by kaltstellen; it gets no suggestions.`;
+    return;
+  }
+  if (!data.candidates.length) {
+    $('e-cand-note').textContent = `No Start menu entry, autostart entry or running process found for ${exe}. When it is stopped, kaltstellen starts it with the arguments it has at that moment.`;
+    return;
+  }
+  $('e-cand-note').textContent = 'Read from this computer when this dialog opened. Nothing is saved until you click Use and Save.';
+  for (const c of data.candidates) {
+    const label = [sourceLabel[c.source] || c.source, ...c.also.map((s) => sourceLabel[s] || s)].join(' and ');
+    const title = (c.source === 'running' || c.source === 'store') ? label : `${label}: “${c.name}”`;
+    const head = el('span', { class: 'src', text: title });
+    if (c.recommended) head.append(el('span', { class: 'tag', text: 'recommended' }));
+    const body = el('div', {}, head, el('code', { text: candidateLine(c) }));
+    if (c.cwd) body.append(el('code', { text: `in ${c.cwd}` }));
+    if (c.elevated) body.append(el('span', { class: 'warn-note', text: 'It asks for administrator rights; kaltstellen does not start elevated programs.' }));
+    const use = el('button', { type: 'button', class: c.recommended ? 'button small primary' : 'button small', text: 'Use' });
+    use.addEventListener('click', () => {
+      $('e-path').value = c.path;
+      if (editing) editing.aumid = c.aumid || null;
+      $('e-args').value = c.args.join('\n');
+      $('e-cwd').value = c.cwd || '';
+      if (editing) editing.argsSet = true;
+      $('e-args-note').hidden = c.args.length > 0 || $('e-action').value !== 'stop';
+      $('entry-error').textContent = '';
+    });
+    list.append(el('li', { class: c.recommended ? 'sug rec' : 'sug' }, body, use));
+  }
+  // The row shows a hint when a suggestion differs from the entry.
+  if (editing) {
+    const entry = current().entries[editing.index];
+    const same = (c) => (c.aumid
+      ? c.aumid === (entry.aumid || '')
+      : c.path.toLowerCase() === (entry.path || '').toLowerCase()
+        && c.args.join('\n') === entry.args.join('\n') && (c.cwd || '') === (entry.cwd || '')
+        // A line without arguments still changes a stop entry that omits `args`.
+        && !(entry.action === 'stop' && !c.args.length && !entry.args_set));
+    const key = `${current().name}\n${entryKey(entry)}`;
+    const had = suggestionHints.has(key);
+    if (data.candidates.some((c) => !same(c))) suggestionHints.add(key); else suggestionHints.delete(key);
+    if (had !== suggestionHints.has(key)) render();
+  }
 }
 
 function editEntry(index) {
   const e = current().entries[index];
-  editing = { index };
+  editing = { index, argsSet: !!e.args_set, aumid: e.aumid || null };
   $('entry-title').textContent = `Edit ${e.exe}`;
   $('e-exe').value = e.exe;
   $('e-path').value = e.path || '';
@@ -1957,12 +2192,14 @@ function editEntry(index) {
   $('e-restart').checked = e.restart_on_neutral;
   $('e-args').value = e.args.join('\n');
   $('e-cwd').value = e.cwd || '';
+  $('e-args-note').hidden = !(e.action === 'stop' && e.args_set && !e.args.length);
   $('e-trim').checked = e.trim ?? state.default_trim;
   $('e-confirmed').checked = e.confirmed;
   $('entry-error').textContent = '';
   showOptions();
   showEntrySuggestion(e);
   openDialog($('entry-dialog'));
+  loadCandidates();
 }
 
 /** H3: the mildest action for what the program probably is, offered next to
@@ -1991,6 +2228,7 @@ $('e-action').addEventListener('change', () => {
   showOptions();
   // Switched to Start in the dialog: fill what is still empty.
   if ($('e-action').value === 'start' && (!$('e-path').value.trim() || !$('e-args').value.trim())) detectIntoForm(false);
+  loadCandidates();
 });
 $('e-detect').addEventListener('click', () => detectIntoForm(true));
 
@@ -1999,6 +2237,20 @@ $('e-detect').addEventListener('click', () => detectIntoForm(true));
 async function detectIntoForm(overwrite) {
   const exe = $('e-exe').value.trim();
   if (!exe) return;
+  // M8: a packaged program is detected by its app id, not by a path (only
+  // on the owner's click; the automatic fill does not read the sources).
+  const cands = overwrite
+    ? await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true })
+    : { ok: false };
+  const store = cands.ok && cands.data.candidates.find((c) => c.source === 'store');
+  if (store) {
+    $('e-path').value = '';
+    $('e-args').value = '';
+    $('e-cwd').value = '';
+    if (editing) editing.aumid = store.aumid;
+    $('entry-error').textContent = `${exe} is a Store app; it is started by its app id (${store.aumid}).`;
+    return;
+  }
   const found = await detectLaunch({ exe, path: $('e-path').value.trim() || null });
   if (!found) {
     if (overwrite) $('entry-error').textContent = `${exe} does not run (or cannot be read), so there is nothing to take over.`;
@@ -2009,16 +2261,20 @@ async function detectIntoForm(overwrite) {
   if (overwrite || !$('e-args').value.trim()) $('e-args').value = found.args.join('\n');
   if (!found.args_known) $('entry-error').textContent = 'Its arguments cannot be read (the program is protected, elevated or has unusual arguments); only the path is taken over where it was empty.';
 }
-$('e-restart').addEventListener('change', showOptions);
+$('e-restart').addEventListener('change', () => { showOptions(); loadCandidates(); });
+$('e-cand-again').addEventListener('click', () => loadCandidates());
 
 $('entry-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const action = $('e-action').value;
   const entry = {
     exe: $('e-exe').value.trim(),
-    path: $('e-path').value.trim() || null,
+    path: (editing && editing.aumid) ? null : ($('e-path').value.trim() || null),
     action,
+    aumid: (editing && editing.aumid) || null,
     args: $('e-args').value.split('\n').map((a) => a.trim()).filter(Boolean),
+    // M8: `Use` on a line without arguments means "start with none".
+    args_set: !!(editing && editing.argsSet),
     cwd: $('e-cwd').value.trim() || null,
     on_timeout: $('e-timeout').value,
     restart_on_neutral: action === 'stop' && $('e-restart').checked,
@@ -2055,7 +2311,12 @@ async function addProgram(exe, path, problems = null) {
     }
   }
   const reply = await call('add_entry', { profile: current().name, exe, path, confirmed });
-  if (reply.ok) await loadUnassigned();
+  if (reply.ok) {
+    // M7: the new row must be visible.
+    clearFilter();
+    render();
+    await loadUnassigned();
+  }
   else {
     $('add-error').textContent = reply.error;
     problems?.push(reply.error);
@@ -2354,7 +2615,9 @@ onEvent(async (event) => {
   // M2, N1: the host read more about programs; fill what was pending.
   if (event.event === 'program_info') {
     aboutEvents++;
-    loadAbout(document.body);
+    await loadAbout(document.body);
+    // M7: the search reads what is known now; more may be known.
+    if (state && wordsOf(entryFilter.text).length > 0) render();
   }
 });
 

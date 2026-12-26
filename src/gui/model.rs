@@ -2,7 +2,7 @@
 //! can be added, the checks before adding one, and the status line after a
 //! switch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -49,6 +49,34 @@ pub fn candidates(processes: &[ProcessInfo], session: u32) -> Vec<Candidate> {
             .then(a.exe.cmp(&b.exe))
     });
     list
+}
+
+/// M7: the state of the program of an entry: `frozen` when the state file
+/// records it as frozen for this entry (name and configured path, as S6
+/// keeps them), else `running` when a program of that name runs (by name
+/// only, as H2 does: the process list has no image paths), else
+/// `not running`. `running` holds lower-case names.
+pub fn program_state(
+    exe: &str,
+    path: Option<&str>,
+    running: &HashSet<String>,
+    frozen: &[(String, Option<String>)],
+) -> &'static str {
+    let same_path = |a: &Option<String>| match (a.as_deref(), path) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if frozen
+        .iter()
+        .any(|(name, p)| name.eq_ignore_ascii_case(exe) && same_path(p))
+    {
+        "frozen"
+    } else if running.contains(&exe.to_lowercase()) {
+        "running"
+    } else {
+        "not running"
+    }
 }
 
 /// What adding `exe` needs (M4, P6).
@@ -114,9 +142,16 @@ fn check_dropped_with(
                 "shortcut {name} has no program file as its target (an app from the Microsoft Store or a folder); add the app's .exe from the running programs instead"
             ));
         }
-        let shown = target.path.to_string_lossy().into_owned();
+        // The target text comes from the file: shown only when it is short
+        // and clean, so the refusal passes the text check of `drop_done`.
+        let shown = target.path.to_string_lossy();
+        let shown = if shown.chars().count() <= 200 && !shown.chars().any(char::is_control) {
+            format!(" points to {shown}")
+        } else {
+            " has an unusable target".to_owned()
+        };
         let exe = check_exe_file(&target.path, max_text)
-            .map_err(|why| format!("shortcut {name} points to {shown}: {why}"))?;
+            .map_err(|why| format!("shortcut {name}{shown}: {why}"))?;
         return Ok(Dropped {
             exe,
             path: target.path,
@@ -278,6 +313,35 @@ mod tests {
     }
 
     #[test]
+    fn m7_state_of_a_program_is_frozen_running_or_not_running() {
+        let running: HashSet<String> = ["game.exe".to_owned(), "tool.exe".to_owned()].into();
+        let frozen = vec![
+            ("Tool.exe".to_owned(), Some(r"C:\Apps\Tool.exe".to_owned())),
+            ("held.exe".to_owned(), None),
+        ];
+        // Running by name only (H2).
+        assert_eq!(
+            program_state("Game.exe", None, &running, &frozen),
+            "running"
+        );
+        // Frozen: the record names the entry, with its path, case ignored.
+        assert_eq!(
+            program_state("tool.exe", Some(r"c:\apps\tool.exe"), &running, &frozen),
+            "frozen"
+        );
+        // The same name with another path is not that record: it runs.
+        assert_eq!(
+            program_state("tool.exe", Some(r"D:\tool.exe"), &running, &frozen),
+            "running"
+        );
+        assert_eq!(program_state("held.exe", None, &running, &frozen), "frozen");
+        assert_eq!(
+            program_state("none.exe", None, &running, &frozen),
+            "not running"
+        );
+    }
+
+    #[test]
     fn m2_candidates_group_by_program_in_this_session() {
         let list = candidates(
             &[
@@ -415,6 +479,12 @@ mod tests {
             check_dropped_with(Path::new("\\\\server\\s\\x.lnk"), 4096, &to(&exe))
                 .unwrap_err()
                 .contains("not on a local disk")
+        );
+        // A target with control characters is not echoed in the refusal.
+        let why = run(&to(Path::new("C:\\a\u{7}b.exe"))).unwrap_err();
+        assert!(
+            why.contains("unusable target") && !why.contains('\u{7}'),
+            "{why}"
         );
         // An internet shortcut is named as such.
         let why = check_dropped_with(&url, 4096, &to(&exe)).unwrap_err();

@@ -209,6 +209,7 @@ fn describe(app: &App) -> (&'static str, Vec<String>) {
             on_timeout,
             restart_on_neutral,
             args,
+            args_set: _,
             cwd,
         } => {
             options.push(
