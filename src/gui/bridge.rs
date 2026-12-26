@@ -419,6 +419,8 @@ pub struct EntryView {
     pub confirmed: bool,
     /// `none`, `warn` or `hard`.
     pub protection: &'static str,
+    /// P10: the name is on the shipped list of input-hook programs.
+    pub input_hook: bool,
     /// M5: markers for errors of the last switch.
     pub errors: Vec<Failure>,
 }
@@ -548,6 +550,7 @@ fn groups_json(groups: &crate::snapshot::Groups) -> Value {
                     "path": r.path,
                     "private_bytes": r.private_bytes,
                     "protection": protection_name(&r.exe),
+                    "input_hook": protection::is_input_hook(&r.exe),
                     "elevated": r.elevated,
                     "background": r.background,
                     "tray": r.tray,
@@ -665,6 +668,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         trim: None,
         confirmed: app.confirmed,
         protection: protection_name(&app.exe),
+        input_hook: protection::is_input_hook(&app.exe),
         errors,
     };
     match &app.action {

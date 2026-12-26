@@ -21,6 +21,9 @@ pub enum Kind {
     PasswordManager,
     /// Security, remote access, drivers, shells: the warn list (P6).
     Sensitive,
+    /// P10: a program on the shipped list of global input hooks. Frozen, it
+    /// can stall mouse or keyboard input, so it is never suggested to freeze.
+    InputTool,
     /// Lives in a Windows folder.
     System,
     Unknown,
@@ -41,6 +44,7 @@ impl Kind {
             Kind::Editor => "editor",
             Kind::PasswordManager => "password_manager",
             Kind::Sensitive => "sensitive",
+            Kind::InputTool => "input_tool",
             Kind::System => "system",
             Kind::Unknown => "unknown",
         }
@@ -60,6 +64,7 @@ impl Kind {
             Kind::Editor => "editors, office and development tools",
             Kind::PasswordManager => "password managers",
             Kind::Sensitive => "security, remote-access and developer tools",
+            Kind::InputTool => "programs with an input hook",
             Kind::System => "parts of Windows",
             Kind::Unknown => "programs of unknown kind",
         }
@@ -79,6 +84,7 @@ impl Kind {
             Kind::Editor => "an editor, office or development tool",
             Kind::PasswordManager => "a password manager",
             Kind::Sensitive => "a security, remote-access or developer tool",
+            Kind::InputTool => "a program that may hold a global input hook",
             Kind::System => "part of Windows",
             Kind::Unknown => "a program the tool cannot place",
         }
@@ -106,6 +112,11 @@ impl Kind {
             }
             Kind::Editor => Some((Action::Ignore, "may hold unsaved work")),
             Kind::PasswordManager => Some((Action::Ignore, "you may need it any moment")),
+            // P10: never Freeze; stopping it ends the hook for good.
+            Kind::InputTool => Some((
+                Action::Stop,
+                "frozen, it can make the mouse or keyboard lag; it may start again by itself",
+            )),
             Kind::Sensitive | Kind::System | Kind::Unknown => None,
         }
     }
@@ -302,6 +313,12 @@ pub fn classify(exe: &str, path: Option<&str>, description: Option<&str>) -> Gue
             source: Source::Protection,
         };
     }
+    if protection::is_input_hook(exe) {
+        return Guess {
+            kind: Kind::InputTool,
+            source: Source::Name,
+        };
+    }
     if let Some(kind) = by_name(exe) {
         return Guess {
             kind,
@@ -363,6 +380,14 @@ mod tests {
         assert_eq!(guess.kind, Kind::Sensitive);
         assert_eq!(guess.source, Source::Protection);
         assert_eq!(guess.kind.suggestion(), None);
+    }
+
+    #[test]
+    fn p10_input_hook_programs_are_never_suggested_to_freeze() {
+        let guess = classify("copilotapp.exe", None, None);
+        assert_eq!(guess.kind, Kind::InputTool);
+        assert_eq!(guess.kind.suggestion().map(|(a, _)| a), Some(Action::Stop));
+        assert_eq!(classify("CopilotAppHost", None, None).kind, Kind::InputTool);
     }
 
     #[test]

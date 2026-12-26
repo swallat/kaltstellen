@@ -3,6 +3,7 @@
 // memory. It is not embedded into the executable.
 
 const PROTECTED = new Set(['explorer.exe', 'csrss.exe', 'dwm.exe', 'winlogon.exe', 'svchost.exe']);
+const INPUT_HOOK = new Set(['copilotapp.exe', 'copilotapphost.exe', 'powertoys.exe', 'autohotkey64.exe']);
 const WARN = new Set(['anydesk.exe', 'teamviewer.exe', 'nvcontainer.exe', 'code.exe']);
 
 function protectionOf(exe) {
@@ -16,7 +17,7 @@ function entry(exe, action, extra = {}) {
   return {
     exe, path: null, action, args: [], cwd: null, on_timeout: 'kill',
     restart_on_neutral: false, trim: action === 'suspend' ? true : null,
-    confirmed: false, protection: protectionOf(exe), errors: [], ...extra,
+    confirmed: false, protection: protectionOf(exe), input_hook: INPUT_HOOK.has(exe.toLowerCase()), errors: [], ...extra,
   };
 }
 
