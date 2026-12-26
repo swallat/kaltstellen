@@ -438,6 +438,8 @@ pub struct EntryView {
     pub confirmed: bool,
     /// `none`, `warn` or `hard`.
     pub protection: &'static str,
+    /// P10: the name is on the shipped list of input-hook programs.
+    pub input_hook: bool,
     /// M5: markers for errors of the last switch.
     pub errors: Vec<Failure>,
 }
@@ -567,6 +569,7 @@ fn groups_json(groups: &crate::snapshot::Groups) -> Value {
                     "path": r.path,
                     "private_bytes": r.private_bytes,
                     "protection": protection_name(&r.exe),
+                    "input_hook": protection::is_input_hook(&r.exe),
                     "elevated": r.elevated,
                     "background": r.background,
                     "tray": r.tray,
@@ -686,6 +689,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         trim: None,
         confirmed: app.confirmed,
         protection: protection_name(&app.exe),
+        input_hook: protection::is_input_hook(&app.exe),
         errors,
     };
     match &app.action {
@@ -1431,7 +1435,7 @@ impl<H: Host> Bridge<H> {
                     return Err(format!("at most {MAX_DROPPED} files at once"));
                 }
                 let mut files = Vec::new();
-                let mut refused = Vec::new();
+                let mut refused = Vec::<String>::new();
                 for path in dropped {
                     match model::check_dropped(&path, MAX_TEXT) {
                         Ok(found) => files.push(json!({
@@ -1439,7 +1443,8 @@ impl<H: Host> Bridge<H> {
                             "protection": protection_name(&found.exe),
                             "exe": found.exe,
                         })),
-                        Err(reason) => refused.push(reason),
+                        // Bounded, so the page can send it back in `drop_done`.
+                        Err(reason) => refused.push(reason.chars().take(150).collect()),
                     }
                 }
                 Ok(Some(json!({"files": files, "refused": refused})))

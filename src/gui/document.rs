@@ -137,6 +137,17 @@ impl Document {
         &mut self,
         change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
     ) -> Result<(), Error> {
+        self.edit_with(change, false)
+    }
+
+    /// [`edit`](Self::edit); `default_may_yield` accepts the warning that
+    /// the default `neutral_hotkey` gives way to a profile (L13), which is
+    /// the expected result of taking the key out of the file.
+    fn edit_with(
+        &mut self,
+        change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
+        default_may_yield: bool,
+    ) -> Result<(), Error> {
         let mut doc = self.doc.clone();
         change(&mut doc).map_err(error)?;
         let text = doc.to_string();
@@ -149,6 +160,9 @@ impl Document {
                 let new: Vec<&String> = warnings
                     .iter()
                     .filter(|w| !self.warnings.contains(w))
+                    .filter(|w| {
+                        !(default_may_yield && w.starts_with("the default neutral_hotkey "))
+                    })
                     .collect();
                 if !new.is_empty() {
                     let new: Vec<&str> = new.iter().map(|w| w.as_str()).collect();
@@ -432,24 +446,27 @@ impl Document {
     /// key (the built-in default applies), `Off` writes `""`, `Key` checks
     /// the key by the configuration rules (C7, a clash with a profile).
     pub fn set_neutral_hotkey(&mut self, choice: &NeutralHotkey) -> Result<(), Error> {
-        self.edit(|doc| {
-            let existed = doc.contains_key("settings");
-            if matches!(choice, NeutralHotkey::Default) && !existed {
-                return Ok(());
-            }
-            let table = settings_table(doc)?;
-            match choice {
-                NeutralHotkey::Default => {
-                    table.remove("neutral_hotkey");
+        self.edit_with(
+            |doc| {
+                let existed = doc.contains_key("settings");
+                if matches!(choice, NeutralHotkey::Default) && !existed {
+                    return Ok(());
                 }
-                NeutralHotkey::Off => set_keep(table, "neutral_hotkey", ""),
-                NeutralHotkey::Key(key) => set_keep(table, "neutral_hotkey", key.trim()),
-            }
-            if !existed && table.is_empty() {
-                doc.remove("settings");
-            }
-            Ok(())
-        })
+                let table = settings_table(doc)?;
+                match choice {
+                    NeutralHotkey::Default => {
+                        table.remove("neutral_hotkey");
+                    }
+                    NeutralHotkey::Off => set_keep(table, "neutral_hotkey", ""),
+                    NeutralHotkey::Key(key) => set_keep(table, "neutral_hotkey", key.trim()),
+                }
+                if !existed && table.is_empty() {
+                    doc.remove("settings");
+                }
+                Ok(())
+            },
+            matches!(choice, NeutralHotkey::Default),
+        )
     }
 
     /// U4: sets the trigger programs and the priority of a profile. An
@@ -1483,6 +1500,16 @@ name = "music"
         d.set_neutral_hotkey(&NeutralHotkey::Default).unwrap();
         assert!(!d.neutral_hotkey_is_written());
         assert_eq!(key(&d).as_deref(), Some("Ctrl+Shift+Alt+F11"));
+        // Taking the key out gives the default back even when a profile uses
+        // it: the default yields, the file stays valid.
+        let mut taken = Document::from_text(
+            Path::new("C:\\cfg\\c.toml"),
+            "[settings]\nneutral_hotkey = \"\"\n[[profile]]\nname = \"a\"\nhotkey = \"Ctrl+Shift+Alt+F11\"\n",
+        )
+        .unwrap();
+        taken.set_neutral_hotkey(&NeutralHotkey::Default).unwrap();
+        assert!(!taken.neutral_hotkey_is_written());
+        assert_eq!(key(&taken), None);
         // The default on a file without `[settings]` adds nothing.
         let mut bare =
             Document::from_text(Path::new("C:\\cfg\\c.toml"), "[[profile]]\nname = \"a\"\n")

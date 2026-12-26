@@ -434,6 +434,94 @@ fn warn_list_needs_force() {
 }
 
 #[test]
+fn t33_input_hook_program_needs_confirmation_to_freeze() {
+    // The owner marks the name (P10); the program is a heartbeat fixture.
+    let mut w = World::new();
+    w.config.settings.input_hook_programs = vec!["ks-hook-own".to_owned()];
+    let _hook = w.run("ks-hook-own.exe");
+    let _other = w.run("ks-hook-other.exe");
+    w.profile(
+        "p",
+        vec![suspend("ks-hook-own.exe"), suspend("ks-hook-other.exe")],
+    );
+    w.profile("s", vec![stop("ks-hook-own.exe", false)]);
+
+    let report = w.switch("p");
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.errors[0].code, Code::InputHookUnconfirmed);
+    assert!(
+        w.is_beating("ks-hook-own.exe"),
+        "frozen without confirmation"
+    );
+    // The rest of the switch runs (W2).
+    assert!(w.is_frozen("ks-hook-other.exe"));
+    w.switch("neutral");
+
+    // `--force` allows it for one switch.
+    let store = w.store.clone();
+    let forced = engine::switch(
+        &w.config,
+        "p",
+        &mut w.state,
+        Options {
+            force: true,
+            ..Default::default()
+        },
+        &mut |s| store.save(s),
+    )
+    .unwrap();
+    assert!(forced.errors.is_empty(), "{:?}", forced.errors);
+    assert!(w.is_frozen("ks-hook-own.exe"));
+    w.switch("neutral");
+
+    // `confirmed = true` in the entry does the same.
+    w.config.profiles[0].apps[0].confirmed = true;
+    let confirmed = w.switch("p");
+    assert!(confirmed.errors.is_empty(), "{:?}", confirmed.errors);
+    assert!(w.is_frozen("ks-hook-own.exe"));
+    w.switch("neutral");
+
+    // `stop` of the same program is untouched by P10.
+    let stopped = w.switch("s");
+    assert!(stopped.errors.is_empty(), "{:?}", stopped.errors);
+    assert!(wait_for(Duration::from_secs(5), || !w.is_beating("ks-hook-own.exe")));
+}
+
+#[test]
+fn t33_hook_in_a_child_is_found_through_the_tree() {
+    // The entry names the parent; the name on the list is the child's.
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::spawn(SPAWNER, &[str_of(dir.path())]);
+    let _child = KillPid(read_pid(&dir.path().join("child.pid")));
+    let _orphan = KillPid(read_pid(&dir.path().join("orphan.pid")));
+    assert!(beating(&dir.path().join("spawner.txt")));
+    assert!(beating(&dir.path().join("child.txt")));
+
+    let mut w = World::new();
+    w.config.settings.input_hook_programs = vec!["ks-heartbeat.exe".to_owned()];
+    w.profile("p", vec![suspend("ks-spawner.exe")]);
+    let report = w.switch("p");
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.errors[0].code, Code::InputHookUnconfirmed);
+    assert!(
+        report.errors[0].to_string().contains("ks-heartbeat.exe"),
+        "the suspected owner is named: {}",
+        report.errors[0]
+    );
+    assert!(beating(&dir.path().join("spawner.txt")));
+    assert!(beating(&dir.path().join("child.txt")));
+    assert!(w.state.suspended.is_empty());
+
+    w.config.profiles[0].apps[0].confirmed = true;
+    let confirmed = w.switch("p");
+    assert!(confirmed.errors.is_empty(), "{:?}", confirmed.errors);
+    assert!(frozen(&dir.path().join("spawner.txt")));
+    assert!(frozen(&dir.path().join("child.txt")));
+    w.switch("neutral");
+    drop(fixture);
+}
+
+#[test]
 fn s5_interrupted_switch_stops_after_the_current_program() {
     let mut w = World::new();
     let _a = w.run("ks-int-a.exe");
