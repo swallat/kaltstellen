@@ -21,8 +21,7 @@ built.
    Costs nothing. Known limit: whoever can change the workflow or read the
    secret can still publish a signed release, so this guards less against a
    taken-over repository account than an offline key would. Security
-   releases made by the maintenance task are signed too. Not built yet; how the client verifies Ed25519 on every supported
-   Windows version is still to be settled when it is built.
+   releases made by the maintenance task are signed too.
 2. **Signature verdicts (M2 detail 6)**: kept as built. An unknown root
    (`CERT_E_UNTRUSTEDROOT`) and the other "cannot be decided from local
    data" results stay neutral (`signature not verifiable here`), also for
@@ -35,7 +34,7 @@ built.
    markers.
 5. **M2 drag and drop, shortcuts**: changed. A dropped `.lnk` is no longer
    refused; its target is resolved and then checked like any dropped file
-   (`.exe`, fixed local disk, at most 64 per drop). **Not built yet**; the
+   (`.exe`, fixed local disk, at most 64 per drop). Built in #100; the
    target of a shortcut that is missing, not an `.exe` or on a share is
    refused with its own message. The other M2 drop details stay as built.
 6. **Profile assistance H1 to H8**: all assumptions confirmed as built,
@@ -81,7 +80,7 @@ which the owner asked for on 2026-11-23 (spec section 8):
    including the open `Add a program` dialog; nothing during other
    dialogs; at most 64 files per drop; shortcuts (`.lnk`) are refused like
    other non-`.exe` files instead of being resolved (superseded on
-   2026-12-26: they are to be resolved); only files on a fixed
+   2026-12-26: they are resolved, #100); only files on a fixed
    local disk (as for icons), checked before any file access.
 6. **M2 navigation**: the page takes every drop, so the WebView never opens
    a dropped file; the existing navigation guard stays as the second line.
