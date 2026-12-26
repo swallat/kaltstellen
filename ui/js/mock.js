@@ -17,7 +17,8 @@ function entry(exe, action, extra = {}) {
   return {
     exe, path: null, action, args: [], cwd: null, on_timeout: 'kill',
     restart_on_neutral: false, trim: action === 'suspend' ? true : null,
-    confirmed: false, protection: protectionOf(exe), input_hook: INPUT_HOOK.has(exe.toLowerCase()), errors: [], ...extra,
+    confirmed: false, protection: protectionOf(exe), input_hook: INPUT_HOOK.has(exe.toLowerCase()), errors: [],
+    state: action === 'suspend' ? 'frozen' : action === 'start' ? 'not running' : 'running', ...extra,
   };
 }
 

@@ -3,6 +3,7 @@
 // the state goes into the DOM as text, never as markup.
 
 import { connect, request, requestWithFiles, notify, onEvent } from './bridge.js';
+import { GROUPS, emptyFilter, isEmpty, wordsOf, filterEntries, chipCounts, visibleChips, keepShown } from './filter.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -435,6 +436,7 @@ function showAbout(holder, v) {
   holder.replaceChildren(...children);
   holder.title = aboutTitle(v);
   if (!v.pending) holder.classList.add('loaded');
+  if (holder.closest('#entries')) markTexts(holder.parentElement);
 }
 
 /** Asks the host about `programs` in requests below the size limit;
@@ -530,9 +532,13 @@ function renderDetail() {
     entrySel.clear();
     entryLast = null;
     clearUndo();
+    clearFilter();
   }
-  const keys = new Set(profile.entries.map(entryKey));
-  for (const key of [...entrySel]) if (!keys.has(key)) entrySel.delete(key);
+  // M7: only the shown rows can be marked.
+  const shown = shownEntries(profile);
+  const shownKeys = new Set(shown.map((x) => entryKey(x.entry)));
+  const kept = keepShown(entrySel, shownKeys);
+  for (const key of [...entrySel]) if (!kept.has(key)) entrySel.delete(key);
   // A refresh must not take the focus from the control being used.
   const active = document.activeElement;
   const inTable = active && $('entries').contains(active) ? active : null;
@@ -543,14 +549,17 @@ function renderDetail() {
       : inTable.dataset.x ? `[data-x="${inTable.dataset.x}"]` : null,
   } : null;
   entryRemember(profile.entries);
-  const rows = profile.entries.map((e, index) => entryRow(e, index));
+  const rows = shown.map(({ entry, index }) => entryRow(entry, index));
   $('entries').tBodies[0].replaceChildren(...rows);
+  markTexts($('entries').tBodies[0]);
   if (focusAt) entryFocus(focusAt.key, focusAt.selector);
-  renderEntryBulk(profile);
+  renderFilter(profile, shown.length);
+  renderEntryBulk(shown.length);
   loadIcons($('entries'));
   loadAbout($('entries'));
   $('entries').hidden = rows.length === 0;
-  $('entries-empty').hidden = rows.length !== 0;
+  $('entries-empty').hidden = profile.entries.length !== 0;
+  $('entries-nomatch').hidden = !(profile.entries.length > 0 && rows.length === 0);
   renderUnassigned();
 }
 
@@ -577,6 +586,120 @@ function entryRemember(entries) {
     entryMemory.set(entryKey(e), memory);
   }
 }
+
+// Search and filter chips (M7) -------------------------------------------------
+
+/** Not saved; kept while the same profile stays shown. */
+let entryFilter = emptyFilter();
+
+function clearFilter() {
+  entryFilter = emptyFilter();
+  $('entries-search').value = '';
+}
+
+const aboutOfEntry = (e) => aboutCache.get(aboutKey(e.exe, e.path)) || null;
+
+/** The entries that pass the filter, each with its place in the profile
+ * (the edit dialog and `update_entry` use that index). */
+function shownEntries(profile) {
+  const all = profile.entries.map((entry, index) => ({ entry, index }));
+  if (isEmpty(entryFilter)) return all;
+  const pass = new Set(filterEntries(profile.entries, entryFilter, aboutOfEntry));
+  return all.filter(({ entry }) => pass.has(entry));
+}
+
+function renderFilter(profile, shownCount) {
+  const total = profile.entries.length;
+  $('entries-filter').hidden = total === 0;
+  const filtered = !isEmpty(entryFilter);
+  $('entries-found').textContent = filtered ? `${shownCount} of ${total} programs` : `${total} program${total === 1 ? '' : 's'}`;
+  $('entries-filter-clear').hidden = !filtered;
+  const counts = chipCounts(profile.entries);
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.chip : null;
+  const groups = GROUPS.map((group) => {
+    const chips = visibleChips(group, profile.entries).map(([id, label]) => {
+      const on = entryFilter.chips[group.id].has(id);
+      const count = counts.get(`${group.id}:${id}`);
+      return el('button', {
+        type: 'button', class: 'chip', 'data-chip': `${group.id}:${id}`, 'aria-pressed': String(on),
+        title: `${label}: ${count} of ${total} programs`,
+      }, label, el('span', { class: 'chip-count', text: String(count) }));
+    });
+    return el('span', { class: 'filter-group', role: 'group', 'aria-label': group.label },
+      el('span', { class: 'filter-label', 'aria-hidden': 'true', text: group.label }), ...chips);
+  });
+  $('entries-chips').replaceChildren(...groups);
+  if (focused) {
+    const again = $('entries-chips').querySelector(`[data-chip="${focused}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+/** Marks the search words in what the rows show, as text nodes between
+ * `mark` elements (never as markup). */
+function markTexts(root) {
+  const words = wordsOf(entryFilter.text);
+  if (words.length === 0) return;
+  const pattern = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  for (const part of root.querySelectorAll('.exe, .path, .about')) {
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      if (node.parentElement.closest('mark')) continue;
+      const pieces = node.data.split(pattern);
+      if (pieces.length < 2) continue;
+      node.replaceWith(...pieces.map((piece, i) => (i % 2 === 1 ? el('mark', { text: piece }) : document.createTextNode(piece))).filter((n) => n.data !== ''));
+    }
+  }
+}
+
+function setFilterText(text) {
+  entryFilter.text = text;
+  render();
+}
+
+$('entries-search').addEventListener('input', (event) => setFilterText(event.target.value));
+$('entries-chips').addEventListener('click', (event) => {
+  const chip = event.target.closest('[data-chip]');
+  if (!chip) return;
+  const [group, id] = chip.dataset.chip.split(':');
+  const set = entryFilter.chips[group];
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+  render();
+});
+$('entries-filter-clear').addEventListener('click', () => {
+  clearFilter();
+  render();
+  $('entries-search').focus();
+});
+/** Esc clears the text, a second Esc the chips; Down goes to the first row. */
+$('entries-filter').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (entryFilter.text !== '') {
+      $('entries-search').value = '';
+      setFilterText('');
+    } else if (Object.values(entryFilter.chips).some((set) => set.size > 0)) {
+      clearFilter();
+      render();
+    }
+  } else if (event.key === 'ArrowDown' && event.target === $('entries-search')) {
+    const first = $('entries').tBodies[0].rows[0];
+    if (first) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !$('entries-filter').hidden && view === 'profile') {
+    event.preventDefault();
+    $('entries-search').focus();
+    $('entries-search').select();
+  }
+});
 
 const entryTouches = (action) => action === 'stop' || action === 'suspend';
 // P10: freezing a program with a global input hook needs a yes as well.
@@ -633,6 +756,12 @@ function entryChips(e) {
   return chips.length ? chips : [el('span', { class: 'hint', text: '–' })];
 }
 
+/** M7: the state of the program, as a small tag after the name (a running
+ * program needs none). */
+const stateTag = (e) => (e.state === 'frozen' || e.state === 'not running'
+  ? el('span', { class: `state-tag ${e.state === 'frozen' ? 'frozen' : 'idle'}`, text: e.state })
+  : null);
+
 function entryRow(e, index) {
   const key = entryKey(e);
   const mark = el('input', { type: 'checkbox', 'aria-label': `Select ${e.exe}` });
@@ -648,7 +777,7 @@ function entryRow(e, index) {
   return el('tr', { 'data-key': key, tabindex: '0', class: [e.errors.length ? 'failed' : '', entrySel.has(key) ? 'selected' : ''].join(' ').trim() || null },
     el('td', { class: 'mark' }, mark),
     el('td', {}, el('div', { class: 'program' }, programIcon(e.exe, e.path),
-      el('span', { class: 'names' }, el('span', { class: 'exe', text: e.exe }), programAbout(e.exe, e.path), e.path ? el('span', { class: 'path', text: e.path }) : null,
+      el('span', { class: 'names' }, el('span', { class: 'exe', text: e.exe }), stateTag(e), programAbout(e.exe, e.path), e.path ? el('span', { class: 'path', text: e.path }) : null,
         e.protection === 'warn' ? el('span', { class: 'protection warn', text: 'warn list' }) : null,
         ...e.errors.map(failureMarker)))),
     el('td', {}, segment),
@@ -665,7 +794,7 @@ function entryFocus(key, selector) {
 }
 
 function entryMark(key, on, range) {
-  const order = current().entries.map(entryKey);
+  const order = shownEntries(current()).map((x) => entryKey(x.entry));
   if (range && entryLast !== null && order.includes(entryLast)) {
     const [a, b] = [order.indexOf(entryLast), order.indexOf(key)].sort((x, y) => x - y);
     for (const k of order.slice(a, b + 1)) entrySel.add(k);
@@ -676,13 +805,13 @@ function entryMark(key, on, range) {
   entryFocus(key, 'input');
 }
 
-function renderEntryBulk(profile) {
+function renderEntryBulk(shownCount) {
   const n = entrySel.size;
   $('entries-bulk').hidden = n === 0;
-  $('entries-count').textContent = `${n} selected`;
+  $('entries-count').textContent = isEmpty(entryFilter) ? `${n} selected` : `${n} selected of the shown`;
   const all = $('entries-all');
-  all.checked = n > 0 && n === profile.entries.length;
-  all.indeterminate = n > 0 && n < profile.entries.length;
+  all.checked = n > 0 && n === shownCount;
+  all.indeterminate = n > 0 && n < shownCount;
 }
 
 const entriesOf = (keys) => keys.map((k) => current().entries.find((e) => entryKey(e) === k)).filter(Boolean);
@@ -829,7 +958,7 @@ async function entryRemove(keys) {
     $('entries-undo-text').textContent = removed.length === 1 ? `${removed[0].exe} removed from "${name}".` : `${removed.length} programs removed from "${name}".`;
     $('entries-undo').hidden = false;
     undoTimer = setTimeout(clearUndo, 10000);
-    renderEntryBulk(current());
+    renderEntryBulk(shownEntries(current()).length);
     // The list got shorter: keep the keyboard where it was.
     const rows = [...$('entries').tBodies[0].rows];
     if (rows.length) rows[Math.min(rows.length - 1, Math.max(0, entryRemovedAt(profile, removed[0])))].focus({ preventScroll: true });
@@ -862,7 +991,7 @@ async function entryUndo() {
 $('entries-undo-button').addEventListener('click', entryUndo);
 $('entries-all').addEventListener('change', (event) => {
   entrySel.clear();
-  if (event.target.checked) for (const e of current().entries) entrySel.add(entryKey(e));
+  if (event.target.checked) for (const { entry } of shownEntries(current())) entrySel.add(entryKey(entry));
   render();
 });
 $('entries-clear').addEventListener('click', () => {
@@ -1861,6 +1990,10 @@ $('snapshot-form').addEventListener('submit', async (event) => {
     }
   } else {
     reply = await call('add_entries', { profile: snap.profile, entries: payload });
+    if (reply.ok) {
+      clearFilter();
+      render();
+    }
     if (reply.ok) $('snapshot-dialog').close();
   }
   if (!reply.ok) $('snapshot-error').textContent = reply.error;
@@ -2178,7 +2311,12 @@ async function addProgram(exe, path, problems = null) {
     }
   }
   const reply = await call('add_entry', { profile: current().name, exe, path, confirmed });
-  if (reply.ok) await loadUnassigned();
+  if (reply.ok) {
+    // M7: the new row must be visible.
+    clearFilter();
+    render();
+    await loadUnassigned();
+  }
   else {
     $('add-error').textContent = reply.error;
     problems?.push(reply.error);
@@ -2477,7 +2615,9 @@ onEvent(async (event) => {
   // M2, N1: the host read more about programs; fill what was pending.
   if (event.event === 'program_info') {
     aboutEvents++;
-    loadAbout(document.body);
+    await loadAbout(document.body);
+    // M7: the search reads what is known now; more may be known.
+    if (state && wordsOf(entryFilter.text).length > 0) render();
   }
 });
 
