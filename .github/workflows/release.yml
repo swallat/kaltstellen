@@ -193,7 +193,7 @@ jobs:
             "$rsign" verify -p "$keydir/throwaway.pub" -x checksums.txt.minisig checksums.txt
             ok=true; trusted=true
           else
-            while read -r key; do
+            while read -r key || [ -n "$key" ]; do
               key="${key%$'\r'}"
               case "$key" in ""|"#"*) continue;; esac
               trusted=true
