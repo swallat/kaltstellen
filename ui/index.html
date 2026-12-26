@@ -178,6 +178,16 @@
                   <p class="hint" id="automation-setting-hint">Applies a profile when one of its trigger programs starts, and goes back when the last one has ended. Off pauses all triggers.</p></div>
                 <input type="checkbox" class="switch" id="automation-setting" role="switch" aria-describedby="automation-setting-hint">
               </div>
+              <div class="row" id="neutral-hotkey-row">
+                <div><label class="label" for="neutral-hotkey">Emergency hotkey</label>
+                  <p class="hint" id="neutral-hotkey-hint">Back to Neutral at once: resumes everything that is frozen and starts the programs marked to start again. It is on by default, because a key that has to be set up first does not help in an emergency. Leave empty to turn it off.</p>
+                  <p class="hint" id="neutral-hotkey-state" role="status"></p></div>
+                <form class="inline-form" id="neutral-hotkey-form">
+                  <input id="neutral-hotkey" name="neutral-hotkey" autocomplete="off" spellcheck="false" aria-describedby="neutral-hotkey-hint neutral-hotkey-state" placeholder="off">
+                  <button type="submit" class="button small primary">Set</button>
+                  <button type="button" class="button small" id="neutral-hotkey-default">Default</button>
+                </form>
+              </div>
               <div class="row" id="notify-new-row">
                 <div><label class="label" for="notify-new-setting">Tell me about new programs</label>
                   <p class="hint" id="notify-new-setting-hint">While a profile is active, shows a notification when a program without an entry in it starts and keeps running, and points at it in this window. Needs the optional helper (process events); without it nothing is announced. Only the name and folder of the program are used.</p></div>
