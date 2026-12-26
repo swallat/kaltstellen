@@ -46,7 +46,7 @@ pub struct Settings {
 }
 
 /// L13: the default of `neutral_hotkey`.
-pub const DEFAULT_NEUTRAL_HOTKEY: &str = "Ctrl+Shift+Alt+F12";
+pub const DEFAULT_NEUTRAL_HOTKEY: &str = "Ctrl+Shift+Alt+F11";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -1300,7 +1300,7 @@ name = "a"
     #[test]
     fn l13_neutral_hotkey_default_off_switch_and_clashes() {
         let key = |l: &Loaded| l.config.settings.neutral_hotkey.map(|h| h.to_string());
-        assert_eq!(key(&ok("")).as_deref(), Some("Ctrl+Shift+Alt+F12"));
+        assert_eq!(key(&ok("")).as_deref(), Some("Ctrl+Shift+Alt+F11"));
         let off = ok("[settings]\nneutral_hotkey = \"\"\n");
         assert_eq!(key(&off), None);
         let own = ok("[settings]\nneutral_hotkey = \"Win+F9\"\n");
@@ -1311,7 +1311,7 @@ name = "a"
         );
         assert!(clash.is_err());
         // The default yields to a profile, with a warning.
-        let loaded = ok("[[profile]]\nname = \"a\"\nhotkey = \"Ctrl+Shift+Alt+F12\"\n");
+        let loaded = ok("[[profile]]\nname = \"a\"\nhotkey = \"Ctrl+Shift+Alt+F11\"\n");
         assert_eq!(key(&loaded), None);
         assert_eq!(loaded.warnings.len(), 1);
     }

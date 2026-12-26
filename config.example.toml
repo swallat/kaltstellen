@@ -12,7 +12,7 @@ default_action = "suspend"      # action of entries that name none: suspend | st
 trim = true                     # move a frozen program's memory out of RAM
 stop_timeout_s = 8              # how long a program gets to close before on_timeout applies
 minimize_before_suspend = true  # avoids "not responding" ghost windows
-neutral_hotkey = "Ctrl+Shift+Alt+F12"  # emergency exit: back to neutral at once; "" turns it off
+neutral_hotkey = "Ctrl+Shift+Alt+F11"  # emergency exit: back to neutral at once; "" turns it off
 
 [[profile]]
 name = "focus"

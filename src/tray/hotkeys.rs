@@ -182,7 +182,7 @@ mod tests {
         let wanted = wanted(&Settings::default(), &profiles);
         let ids: Vec<(i32, &str)> = wanted.iter().map(|b| (b.id, b.profile.as_str())).collect();
         assert_eq!(ids, vec![(1, "a"), (NEUTRAL_ID, "neutral")]);
-        assert_eq!(wanted[1].hotkey.to_string(), "Ctrl+Shift+Alt+F12");
+        assert_eq!(wanted[1].hotkey.to_string(), "Ctrl+Shift+Alt+F11");
         assert!(super::wanted(&no_neutral(), &profiles).len() == 1);
     }
 

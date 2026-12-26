@@ -131,7 +131,7 @@ Let *prev* be the set of processes recorded in state (suspended or stopped by ka
   - All hotkeys are released at Quit; Windows also releases them when the tray process ends.
 
 - **L13 Neutral hotkey (emergency exit)** **[decided]** (owner, 2026-12-26: a key that deactivates the active profile at once when the mouse hangs):
-  - `[settings] neutral_hotkey` (C7 syntax). The tray registers it like a profile hotkey (L10) and a press is queued like a click on `Neutral` (W3): everything frozen is resumed, stopped programs with `restart_on_neutral` are started again. Default **[assumed]** `Ctrl+Shift+Alt+F12`; `""` turns it off. It is on by default because a key that has to be set up before the emergency does not help in it.
+  - `[settings] neutral_hotkey` (C7 syntax). The tray registers it like a profile hotkey (L10) and a press is queued like a click on `Neutral` (W3): everything frozen is resumed, stopped programs with `restart_on_neutral` are started again. Default **[assumed]** `Ctrl+Shift+Alt+F11` (not F12: the `RegisterHotKey` documentation reserves F12 for the debugger); `""` turns it off. It is on by default because a key that has to be set up before the emergency does not help in it.
   - Conflicts: an explicit value that a profile hotkey also uses is an error at that profile (C5); the default gives way to a profile that uses it, with a warning. A key another program holds is reported like any hotkey (L10, `Hotkey not available: …`). `Ctrl+Alt+<printable>` is not registered (C7).
   - **Why it works with a frozen input hook (P10 analysis).** A frozen program with a `WH_MOUSE_LL` hook delays only mouse events (each up to the hook timeout); the keyboard stays normal, so the hotkey arrives at once. With a frozen `WH_KEYBOARD_LL` hook every key event waits for the timeout, so the four key events of the hotkey take a few seconds, but the hotkey still arrives (`RegisterHotKey` is evaluated after the hooks) and the tray, which is never frozen, switches. **[assumed]** (timing, to be checked on the development VM, never on the owner's work desktop).
   - **Other ways out**, in this order if the hotkey does not help: `Neutral` in the tray menu (works with a lagging mouse, only slowly); `kaltstellen recover` from the Run box (`Win+R`, keyboard only); signing out or ending the session, which resumes everything (S3, `WM_QUERYENDSESSION`). Not built: an automatic fall-back to `neutral` when input lags, because it needs the watcher that was ruled out (Q1) and lag cannot be measured reliably.
@@ -206,7 +206,7 @@ default_action = "suspend"
 trim = true                   # EmptyWorkingSet after suspend
 stop_timeout_s = 8
 minimize_before_suspend = true
-neutral_hotkey = "Ctrl+Shift+Alt+F12"   # L13: back to neutral at once; "" turns it off
+neutral_hotkey = "Ctrl+Shift+Alt+F11"   # L13: back to neutral at once; "" turns it off
 
 [[profile]]
 name = "focus"
