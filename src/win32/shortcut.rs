@@ -154,5 +154,8 @@ mod tests {
         std::fs::write(&bad, b"not a shortcut at all").unwrap();
         assert!(read(&bad).is_err());
         assert!(read(&dir.path().join("gone.lnk")).is_err());
+        let big = dir.path().join("big.lnk");
+        std::fs::write(&big, vec![0u8; MAX_LNK_BYTES as usize + 1]).unwrap();
+        assert!(read(&big).unwrap_err().contains("too large"));
     }
 }
