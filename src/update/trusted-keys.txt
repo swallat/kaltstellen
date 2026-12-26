@@ -1,0 +1,9 @@
+# Public keys that may sign a release (spec UP1 "Signature"; setup:
+# docs/signing.md). One minisign public key per line, as in the second line
+# of the `.pub` file written by `minisign -G` (it starts with `RW`). Empty
+# lines and lines starting with `#` are ignored. Several keys may be listed:
+# a release is accepted when any of them signed it, so a key can be
+# replaced in two steps (list both, release, drop the old one).
+#
+# While no key is listed, updates are checked by SHA-256 only. As soon as
+# one is listed, a release needs a valid `checksums.txt.minisig`.

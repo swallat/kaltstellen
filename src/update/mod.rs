@@ -14,6 +14,7 @@ pub mod install;
 pub mod record;
 pub mod release;
 pub mod session;
+pub mod signature;
 pub mod uninstall_entry;
 pub mod url;
 pub mod version;
@@ -42,6 +43,9 @@ pub const MODE_ENV: &str = "KALTSTELLEN_UPDATE";
 
 const METADATA_LIMIT: usize = 4 << 20;
 const CHECKSUMS_LIMIT: usize = 64 << 10;
+/// Largest signature file accepted (an Ed25519 one is about 400 bytes, an
+/// SLH-DSA one about 10 KiB).
+const SIGNATURE_LIMIT: usize = 32 << 10;
 /// Largest executable accepted.
 pub const BINARY_LIMIT: usize = 64 << 20;
 /// Per step of a request (name resolution, connect, send, each receive).

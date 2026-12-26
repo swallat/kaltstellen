@@ -11,8 +11,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::release::{self, CHECKSUMS, Release};
-use super::{BINARY_LIMIT, CHECKSUMS_LIMIT, Fetch};
+use super::release::{self, CHECKSUMS, Release, SIGNATURE};
+use super::{BINARY_LIMIT, CHECKSUMS_LIMIT, Fetch, SIGNATURE_LIMIT, signature};
 use crate::error::{Code, Error, Result};
 use crate::win32::hash;
 
@@ -149,8 +149,18 @@ fn writable(files: &Files) -> Result<()> {
 }
 
 /// Downloads the executable of `release` for `arch` and checks it against
-/// `checksums.txt` of the same release.
+/// `checksums.txt` of the same release, which must be signed by one of the
+/// built-in keys (none listed: not checked, spec UP1 "Signature").
 pub fn download(fetch: &dyn Fetch, release: &Release, arch: &str) -> Result<Vec<u8>> {
+    download_with(fetch, release, arch, &signature::trusted_keys())
+}
+
+fn download_with(
+    fetch: &dyn Fetch,
+    release: &Release,
+    arch: &str,
+    keys: &[&str],
+) -> Result<Vec<u8>> {
     let name = release::asset_name(&release.version, arch);
     let unusable = |why: String| Error::new(Code::UpdateRelease, why);
     let url = release.assets.get(&name).ok_or_else(|| {
@@ -168,6 +178,20 @@ pub fn download(fetch: &dyn Fetch, release: &Release, arch: &str) -> Result<Vec<
     let sums = fetch
         .get(sums_url, "application/octet-stream", CHECKSUMS_LIMIT)
         .map_err(|e| Error::new(Code::UpdateCheck, e))?;
+    if !keys.is_empty() {
+        let refused = |why: String| Error::new(Code::UpdateSignature, why);
+        let sig_url = release.assets.get(SIGNATURE).ok_or_else(|| {
+            refused(format!(
+                "release {} has no {SIGNATURE}; an unsigned release is not installed",
+                release.version
+            ))
+        })?;
+        let sig = fetch
+            .get(sig_url, "application/octet-stream", SIGNATURE_LIMIT)
+            .map_err(|e| Error::new(Code::UpdateCheck, e))?;
+        signature::verify(keys, &sums, &sig)
+            .map_err(|e| refused(format!("{CHECKSUMS} of release {}: {e}", release.version)))?;
+    }
     let want = release::checksum_of(&String::from_utf8_lossy(&sums), &name).map_err(unusable)?;
     let binary = fetch
         .get(url, "application/octet-stream", BINARY_LIMIT)
@@ -527,6 +551,45 @@ mod tests {
         assert_eq!(err.code, Code::UpdateRelease);
         assert!(err.reason.contains("kaltstellen-2.0.0-windows-aarch64.exe"));
         assert_eq!(names(w.dir.path()), ["k.exe"]);
+    }
+
+    /// A signed release as `download_with` sees it: `checksums.txt` is the
+    /// text the test signature was made for (signature.rs), which is no
+    /// sum of the executable, so a signature that passes ends in
+    /// `UpdateRelease` at the step after it.
+    fn download_signed(sums: &[u8], sig: Option<&[u8]>, keys: &[&str]) -> Result<Vec<u8>> {
+        let mut w = world(NEW, NEW);
+        w.fake
+            .0
+            .insert("https://dl/sums".to_owned(), Ok(sums.to_vec()));
+        if let Some(sig) = sig {
+            w.release
+                .assets
+                .insert(SIGNATURE.to_owned(), "https://dl/sig".to_owned());
+            w.fake
+                .0
+                .insert("https://dl/sig".to_owned(), Ok(sig.to_vec()));
+        }
+        download_with(&w.fake, &w.release, "x86_64", keys)
+    }
+
+    #[test]
+    fn up1_a_trusted_key_needs_a_valid_signature() {
+        use super::signature::tests::{DATA, KEY, SIG};
+        // No signature file: refused, nothing is installed.
+        let err = download_signed(DATA, None, &[KEY]).unwrap_err();
+        assert_eq!(err.code, Code::UpdateSignature);
+        // A signature of other data (a replaced checksums.txt).
+        let err = download_signed(b"changed\n", Some(SIG.as_bytes()), &[KEY]).unwrap_err();
+        assert_eq!(err.code, Code::UpdateSignature);
+        let err = download_signed(DATA, Some(b"junk"), &[KEY]).unwrap_err();
+        assert_eq!(err.code, Code::UpdateSignature);
+        // A valid signature gets past the check (this test text is no sum).
+        let err = download_signed(DATA, Some(SIG.as_bytes()), &[KEY]).unwrap_err();
+        assert_eq!(err.code, Code::UpdateRelease);
+        // No key listed: the signature is not looked at.
+        let err = download_signed(DATA, None, &[]).unwrap_err();
+        assert_eq!(err.code, Code::UpdateRelease);
     }
 
     #[test]
