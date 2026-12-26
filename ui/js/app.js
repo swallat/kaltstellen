@@ -588,6 +588,7 @@ function entryPayload(e, change = {}) {
     action: e.action,
     args: e.args,
     args_set: !!e.args_set,
+    aumid: e.aumid || null,
     cwd: e.cwd || null,
     on_timeout: e.on_timeout,
     restart_on_neutral: e.restart_on_neutral,
@@ -615,6 +616,7 @@ function entryChips(e) {
     chips.push(chip('keep', 'Keep if it hangs', e.on_timeout === 'keep', 'Leave it running and report when it does not close in time'));
     chips.push(chip('restart', 'Restart on neutral', e.restart_on_neutral, 'Start it again when Neutral is applied'));
   }
+  if (e.aumid) chips.push(el('span', { class: 'chip static', title: e.aumid, text: 'Store app' }));
   if (e.action === 'start' && e.args.length) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `Arguments: ${e.args.join(' ')}` }));
   if (e.action === 'start' && e.cwd) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `In ${e.cwd}` }));
   if ((e.action === 'start' || (e.action === 'stop' && e.restart_on_neutral)) && suggestionHints.has(`${current().name}\n${entryKey(e)}`)) {
@@ -757,10 +759,12 @@ const sourceLabel = {
   autostart: 'Autostart',
   start_menu: 'Start menu',
   running: 'Running process (as it runs now)',
+  store: 'Store app (started by its app id)',
 };
 
 /** The command line of a suggestion as text. */
 function candidateLine(c) {
+  if (c.aumid) return c.aumid;
   const quote = (a) => (/[\s"]/.test(a) || a === '' ? `"${a.replace(/"/g, '\\"')}"` : a);
   return [c.path, ...c.args.map(quote)].join(' ');
 }
@@ -1269,7 +1273,7 @@ async function takeOver(row) {
   const from = other.entries.find((e) => sameProgram(e, row));
   if (!from) return;
   const edit = {
-    exe: from.exe, path: from.path, action: from.action, args: from.args, args_set: !!from.args_set, cwd: from.cwd,
+    exe: from.exe, path: from.path, action: from.action, args: from.args, args_set: !!from.args_set, aumid: from.aumid || null, cwd: from.cwd,
     on_timeout: from.on_timeout, restart_on_neutral: from.restart_on_neutral,
     trim: from.trim, confirmed: from.confirmed,
   };
@@ -1953,7 +1957,7 @@ async function loadCandidates() {
   $('e-cand-note').textContent = 'Read from this computer when this dialog opened. Nothing is saved until you click Use and Save.';
   for (const c of data.candidates) {
     const label = [sourceLabel[c.source] || c.source, ...c.also.map((s) => sourceLabel[s] || s)].join(' and ');
-    const title = c.source === 'running' ? label : `${label}: “${c.name}”`;
+    const title = (c.source === 'running' || c.source === 'store') ? label : `${label}: “${c.name}”`;
     const head = el('span', { class: 'src', text: title });
     if (c.recommended) head.append(el('span', { class: 'tag', text: 'recommended' }));
     const body = el('div', {}, head, el('code', { text: candidateLine(c) }));
@@ -1962,6 +1966,7 @@ async function loadCandidates() {
     const use = el('button', { type: 'button', class: c.recommended ? 'button small primary' : 'button small', text: 'Use' });
     use.addEventListener('click', () => {
       $('e-path').value = c.path;
+      if (editing) editing.aumid = c.aumid || null;
       $('e-args').value = c.args.join('\n');
       $('e-cwd').value = c.cwd || '';
       if (editing) editing.argsSet = true;
@@ -1984,7 +1989,7 @@ async function loadCandidates() {
 
 function editEntry(index) {
   const e = current().entries[index];
-  editing = { index, argsSet: !!e.args_set };
+  editing = { index, argsSet: !!e.args_set, aumid: e.aumid || null };
   $('entry-title').textContent = `Edit ${e.exe}`;
   $('e-exe').value = e.exe;
   $('e-path').value = e.path || '';
@@ -2037,6 +2042,17 @@ $('e-detect').addEventListener('click', () => detectIntoForm(true));
 async function detectIntoForm(overwrite) {
   const exe = $('e-exe').value.trim();
   if (!exe) return;
+  // M8: a packaged program is detected by its app id, not by a path.
+  const cands = await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true });
+  const store = cands.ok && cands.data.candidates.find((c) => c.source === 'store');
+  if (store) {
+    $('e-path').value = '';
+    $('e-args').value = '';
+    $('e-cwd').value = '';
+    if (editing) editing.aumid = store.aumid;
+    $('entry-error').textContent = `${exe} is a Store app; it is started by its app id (${store.aumid}).`;
+    return;
+  }
   const found = await detectLaunch({ exe, path: $('e-path').value.trim() || null });
   if (!found) {
     if (overwrite) $('entry-error').textContent = `${exe} does not run (or cannot be read), so there is nothing to take over.`;
@@ -2055,8 +2071,9 @@ $('entry-form').addEventListener('submit', async (event) => {
   const action = $('e-action').value;
   const entry = {
     exe: $('e-exe').value.trim(),
-    path: $('e-path').value.trim() || null,
+    path: (editing && editing.aumid) ? null : ($('e-path').value.trim() || null),
     action,
+    aumid: (editing && editing.aumid) || null,
     args: $('e-args').value.split('\n').map((a) => a.trim()).filter(Boolean),
     // M8: `Use` on a line without arguments means "start with none".
     args_set: !!(editing && editing.argsSet),

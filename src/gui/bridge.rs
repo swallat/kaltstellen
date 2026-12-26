@@ -417,6 +417,8 @@ pub struct EntryView {
     /// M8: `args` is written in the file, also when it is empty (a stop
     /// entry then restarts with exactly these arguments).
     pub args_set: bool,
+    /// M8: the app id of a packaged program.
+    pub aumid: Option<String>,
     pub cwd: Option<String>,
     pub on_timeout: &'static str,
     pub restart_on_neutral: bool,
@@ -659,6 +661,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         action: "ignore",
         args: Vec::new(),
         args_set: false,
+        aumid: app.aumid.clone(),
         cwd: None,
         on_timeout: "kill",
         restart_on_neutral: false,
@@ -1274,6 +1277,7 @@ impl<H: Host> Bridge<H> {
                             "cwd": c.cwd.as_ref().map(|d| d.to_string_lossy().into_owned()),
                             "elevated": c.elevated,
                             "recommended": c.recommended,
+                            "aumid": c.aumid,
                         })
                     })
                     .collect();
@@ -1318,8 +1322,16 @@ impl<H: Host> Bridge<H> {
                 let mut texts = vec![profile.as_str(), entry.exe.as_str()];
                 texts.extend(entry.path.as_deref());
                 texts.extend(entry.cwd.as_deref());
+                texts.extend(entry.aumid.as_deref());
                 texts.extend(entry.args.iter().map(String::as_str));
                 check_text(&texts)?;
+                if entry
+                    .aumid
+                    .as_deref()
+                    .is_some_and(|a| a.chars().count() > 256)
+                {
+                    return Err("the app id is too long".to_owned());
+                }
                 if entry.args.len() > 64 {
                     return Err("too many arguments".to_owned());
                 }
@@ -1990,6 +2002,7 @@ mod tests {
                 cwd: None,
                 elevated: false,
                 recommended: true,
+                aumid: None,
             }]
         }
         fn traffic(&self, _seconds: u32) -> Option<Vec<crate::helper::events::Usage>> {

@@ -203,6 +203,7 @@ fn run_candidates(exe: &str, path: Option<&Path>, out: &mut Vec<Candidate>) {
                 cwd: None,
                 elevated: false,
                 recommended: false,
+                aumid: None,
             });
         }
     }
@@ -299,6 +300,7 @@ fn link_candidate(lnk: &Path, source: Source, exe: &str, path: Option<&Path>) ->
         cwd,
         elevated: flags & SLDF_RUNAS_USER != 0,
         recommended: false,
+        aumid: None,
     })
 }
 

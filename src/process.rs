@@ -539,6 +539,23 @@ impl Target {
         )))
     }
 
+    /// M8: the app id (AUMID) of a packaged process; `None` for a process
+    /// that is not packaged or whose id cannot be read.
+    pub fn app_user_model_id(&self) -> Option<String> {
+        let mut buffer = vec![0u16; 130];
+        let mut len = buffer.len() as u32;
+        // SAFETY: `buffer` is writable for `len` characters.
+        let status = unsafe {
+            windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId(
+                self.handle.0,
+                &mut len,
+                Some(PWSTR(buffer.as_mut_ptr())),
+            )
+        };
+        (status == windows::Win32::Foundation::ERROR_SUCCESS && len > 1)
+            .then(|| String::from_utf16_lossy(&buffer[..len as usize - 1]))
+    }
+
     /// The command line the process was started with, as one string.
     pub fn command_line(&self) -> Result<String> {
         // u64 elements keep the buffer aligned for the header.
@@ -1080,6 +1097,64 @@ pub fn launch_of(processes: &[ProcessInfo], exe: &str, path: Option<&Path>) -> O
         fallback.get_or_insert(launch);
     }
     fallback
+}
+
+/// M8: the app id of the packaged program `exe` (with `path`, the one whose
+/// image is that file), read from its main process while it runs; `None`
+/// when it does not run, is not packaged or cannot be read.
+pub fn app_id_of(processes: &[ProcessInfo], exe: &str, path: Option<&Path>) -> Option<String> {
+    let exe = with_extension(exe);
+    let mut named: Vec<&ProcessInfo> = processes
+        .iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(&exe))
+        .collect();
+    named.sort_by_key(|p| p.created);
+    named.into_iter().find_map(|info| {
+        let target = Target::open(info, Access::Query).ok().flatten()?;
+        if let Some(wanted) = path
+            && !target
+                .image_path()
+                .is_ok_and(|image| same_path(wanted, &image))
+        {
+            return None;
+        }
+        target.app_user_model_id()
+    })
+}
+
+/// M8: starts a packaged program by its app id and returns the PID. Like
+/// [`start`], it never shows a UAC prompt and ties nothing to kaltstellen.
+pub fn start_app(aumid: &str, exe: &str) -> Result<u32> {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        AO_NONE, ApplicationActivationManager, IApplicationActivationManager,
+    };
+    let id: Vec<u16> = aumid.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: plain COM use on this thread; `id` is NUL-terminated and
+    // outlives the call. `CoUninitialize` pairs a successful init.
+    let result = unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = CoCreateInstance::<_, IApplicationActivationManager>(
+            &ApplicationActivationManager,
+            None,
+            CLSCTX_LOCAL_SERVER,
+        )
+        .and_then(|manager| {
+            manager.ActivateApplication(PCWSTR(id.as_ptr()), PCWSTR::null(), AO_NONE)
+        });
+        if started {
+            CoUninitialize();
+        }
+        result
+    };
+    result.map_err(|err| {
+        Error::new(Code::StartFailed, format!("{aumid}: {}", err.message()))
+            .program(exe)
+            .step(Step::Start)
+    })
 }
 
 /// The arguments of a command line, without the program (the first word).

@@ -49,12 +49,13 @@ fn render(doc: &DocumentMut, crlf: bool, bom: bool) -> String {
 /// of an entry changes.
 fn options_of(action: Action) -> &'static [&'static str] {
     match action {
-        Action::Start => &["args", "cwd"],
+        Action::Start => &["args", "cwd", "aumid"],
         Action::Stop => &[
             "on_timeout",
             "restart_on_neutral",
             "args",
             "cwd",
+            "aumid",
             "confirmed",
         ],
         Action::Suspend => &["trim", "confirmed"],
@@ -63,6 +64,7 @@ fn options_of(action: Action) -> &'static [&'static str] {
 }
 
 const ACTION_OPTIONS: &[&str] = &[
+    "aumid",
     "args",
     "cwd",
     "on_timeout",
@@ -531,7 +533,20 @@ impl Document {
                 .get_mut(index)
                 .ok_or_else(|| format!("profile \"{profile}\" has no entry {}", index + 1))?;
             set_keep(entry, "exe", edit.exe.trim());
-            set_or_remove(entry, "path", edit.path.as_deref());
+            let aumid = edit
+                .aumid
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty());
+            set_or_remove(
+                entry,
+                "path",
+                if aumid.is_some() {
+                    None
+                } else {
+                    edit.path.as_deref()
+                },
+            );
             set_keep(entry, "action", action_name(edit.action));
             // The options the edit asks for; every other one goes.
             let mut wanted: Vec<(&str, toml_edit::Value)> = Vec::new();
@@ -540,7 +555,9 @@ impl Document {
                 Action::Stop => edit.restart_on_neutral,
                 _ => false,
             };
-            if launch {
+            if launch && let Some(aumid) = aumid {
+                wanted.push(("aumid", aumid.into()));
+            } else if launch {
                 // `args = []` only for a stop entry: a start entry has no
                 // runtime arguments to override.
                 let explicit_empty = edit.args_set && edit.action == Action::Stop;
@@ -674,6 +691,10 @@ pub struct EntryEdit {
     pub args_set: bool,
     #[serde(default)]
     pub cwd: Option<String>,
+    /// M8: the app id of a packaged program; then the entry has no `path`,
+    /// `args` or `cwd`.
+    #[serde(default)]
+    pub aumid: Option<String>,
     #[serde(default = "kill")]
     pub on_timeout: config::OnTimeout,
     #[serde(default)]
@@ -978,6 +999,31 @@ hotkey = "Ctrl+Shift+Alt+F1"
     }
 
     #[test]
+    fn m8_an_aumid_entry_has_no_path_args_or_cwd_and_round_trips() {
+        let text = "[[profile]]\nname = \"chat\"\n\n  [[profile.app]]\n  exe = \"copilot.exe\"\n  action = \"stop\"\n  restart_on_neutral = true\n  path = \"C:\\\\x\\\\copilot.exe\"\n  args = [\"-a\"]\n";
+        let mut d = Document::from_text(Path::new("config.toml"), text).unwrap();
+        let mut stop = edit(Action::Stop);
+        stop.exe = "copilot.exe".into();
+        stop.restart_on_neutral = true;
+        stop.path = Some("C:\\x\\copilot.exe".into());
+        stop.args = vec!["-a".into()];
+        stop.aumid = Some("Microsoft.Copilot_8wekyb3d8bbwe!App".into());
+        d.update_entry("chat", 0, &stop).unwrap();
+        let t = d.text();
+        assert!(
+            t.contains("aumid = \"Microsoft.Copilot_8wekyb3d8bbwe!App\""),
+            "{t}"
+        );
+        assert!(!t.contains("path") && !t.contains("args"), "{t}");
+        let app = &d.config().profiles[0].apps[0];
+        assert_eq!(
+            app.aumid.as_deref(),
+            Some("Microsoft.Copilot_8wekyb3d8bbwe!App")
+        );
+        assert!(app.path.is_none());
+    }
+
+    #[test]
     fn p6_confirmed_is_written_for_warn_list_programs() {
         let mut d = doc();
         d.add_entry("focus", "anydesk.exe", None, None, true)
@@ -994,6 +1040,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
             args: Vec::new(),
             args_set: false,
             cwd: None,
+            aumid: None,
             on_timeout: config::OnTimeout::Kill,
             restart_on_neutral: false,
             trim: None,
@@ -1255,6 +1302,7 @@ name = "music"
             args: Vec::new(),
             args_set: false,
             cwd: None,
+            aumid: None,
             on_timeout: config::OnTimeout::Keep,
             restart_on_neutral: false,
             trim: None,

@@ -696,6 +696,7 @@ impl Run<'_> {
                         restart_on_neutral: *restart_on_neutral,
                         args,
                         cwd: cwd.as_ref().map(|c| c.to_string_lossy().into_owned()),
+                        aumid: app.aumid.clone(),
                     });
                 }
                 Err(err) => self.report.failed(err),
@@ -1076,7 +1077,30 @@ impl Run<'_> {
             if self.halt() {
                 return Ok(());
             }
-            let (AppAction::Start { args, cwd }, Some(path)) = (&app.action, &app.path) else {
+            let AppAction::Start { args, cwd } = &app.action else {
+                continue;
+            };
+            let Some(path) = app.path.as_ref() else {
+                // M8: a packaged program is started by its app id.
+                if let Some(aumid) = &app.aumid {
+                    if !self.resolve(&snapshot, app, Step::Start).is_empty() {
+                        continue;
+                    }
+                    if self.dry {
+                        self.planned(
+                            Step::Start,
+                            &app.exe,
+                            Outcome::Will,
+                            "will start (Store app)",
+                            &[],
+                        );
+                    } else {
+                        match process::start_app(aumid, &app.exe) {
+                            Ok(pid) => self.report.done(Step::Start, &app.exe, Some(pid)),
+                            Err(err) => self.report.failed(err),
+                        }
+                    }
+                }
                 continue;
             };
             // A frozen process counts as running (W1).
@@ -1102,6 +1126,26 @@ impl Run<'_> {
             }
         }
         for stopped in restarts {
+            if let Some(aumid) = &stopped.aumid {
+                if !snapshot.program(&stopped.exe).is_empty() {
+                    continue;
+                }
+                if self.dry {
+                    self.planned(
+                        Step::Start,
+                        &stopped.exe,
+                        Outcome::Will,
+                        "will start (Store app)",
+                        &[],
+                    );
+                    continue;
+                }
+                match process::start_app(aumid, &stopped.exe) {
+                    Ok(pid) => self.report.done(Step::Start, &stopped.exe, Some(pid)),
+                    Err(err) => self.report.failed(err),
+                }
+                continue;
+            }
             let Some(image) = stopped.image.as_deref().map(PathBuf::from) else {
                 self.report.failed(
                     Error::new(Code::StartFailed, "cannot restart: its path is unknown")

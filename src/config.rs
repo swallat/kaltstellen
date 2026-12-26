@@ -135,6 +135,9 @@ pub struct App {
     pub action: AppAction,
     /// P6: the owner confirmed that this warn-list program may be touched.
     pub confirmed: bool,
+    /// M8: the app id of a packaged (Store) program. It is started by this
+    /// id, not by `path`, `args` or `cwd`, which the entry then does not have.
+    pub aumid: Option<String>,
 }
 
 impl App {
@@ -144,6 +147,7 @@ impl App {
             path,
             action,
             confirmed: false,
+            aumid: None,
         }
     }
 }
@@ -399,6 +403,7 @@ struct RawService {
 struct RawApp {
     exe: Spanned<String>,
     path: Option<Spanned<String>>,
+    aumid: Option<Spanned<String>>,
     action: Option<Spanned<Action>>,
     args: Option<Spanned<Vec<String>>>,
     cwd: Option<Spanned<String>>,
@@ -731,9 +736,48 @@ impl Check<'_> {
             }
             let confirmed = raw.confirmed.is_some_and(Spanned::into_inner);
 
+            // M8: an entry with `aumid` is started by its app id.
+            let aumid = raw.aumid.as_ref().and_then(|a| {
+                let text = a.get_ref().trim();
+                let valid = !text.is_empty()
+                    && text.chars().count() <= 256
+                    && !text.chars().any(char::is_control);
+                if !valid {
+                    self.error(
+                        &a.span(),
+                        "aumid must be 1 to 256 characters without control characters".to_owned(),
+                    );
+                    return None;
+                }
+                Some(text.to_owned())
+            });
+            if let Some(a) = &raw.aumid {
+                if !matches!(action, Action::Start | Action::Stop)
+                    || (action == Action::Stop && !restart)
+                {
+                    self.error(
+                        &a.span(),
+                        "aumid is only valid with action = \"start\", or \"stop\" with \
+                         restart_on_neutral = true"
+                            .to_owned(),
+                    );
+                }
+                for (key, other) in [
+                    ("path", raw.path.as_ref().map(Spanned::span)),
+                    ("args", raw.args.as_ref().map(Spanned::span)),
+                    ("cwd", raw.cwd.as_ref().map(Spanned::span)),
+                ] {
+                    if let Some(span) = other {
+                        self.error(
+                            &span,
+                            format!("{key} cannot be combined with aumid (the app id starts it)"),
+                        );
+                    }
+                }
+            }
             let action = match action {
                 Action::Start => {
-                    if path.is_none() {
+                    if path.is_none() && aumid.is_none() {
                         self.error(
                             &span,
                             format!(
@@ -764,6 +808,7 @@ impl Check<'_> {
                 path,
                 action,
                 confirmed,
+                aumid,
             });
         }
         apps
@@ -998,6 +1043,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                     path: None,
                     action: AppAction::Suspend { trim: true },
                     confirmed: false,
+                    aumid: None,
                 },
                 App {
                     exe: "tool.exe".into(),
@@ -1007,6 +1053,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                         cwd: Some(PathBuf::from("C:\\tools")),
                     },
                     confirmed: false,
+                    aumid: None,
                 },
                 App {
                     exe: "chat.exe".into(),
@@ -1019,6 +1066,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                         cwd: None,
                     },
                     confirmed: false,
+                    aumid: None,
                 },
             ]
         );
@@ -1048,6 +1096,7 @@ name = "a"
                     cwd: None,
                 },
                 confirmed: false,
+                aumid: None,
             }
         );
     }
@@ -1465,5 +1514,81 @@ name = "plain"
         let dir = tempfile::tempdir().unwrap();
         let rejected = load(&dir.path().join("config.toml")).unwrap_err();
         assert_eq!(rejected.code, Code::ConfigRead);
+    }
+    #[test]
+    fn m8_aumid_replaces_the_path_of_a_start_entry_and_excludes_path_args_and_cwd() {
+        let loaded = ok(r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "start"
+  aumid = "Microsoft.Copilot_8wekyb3d8bbwe!App"
+"#);
+        let app = &loaded.config.profiles[0].apps[0];
+        assert_eq!(
+            app.aumid.as_deref(),
+            Some("Microsoft.Copilot_8wekyb3d8bbwe!App")
+        );
+        assert!(app.path.is_none());
+        let with_path = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  path = 'C:\x\Copilot.exe'
+  action = "start"
+  aumid = "x!App"
+  args = ["-a"]
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            with_path
+                .issues
+                .iter()
+                .any(|e| e.message.contains("path cannot be combined"))
+        );
+        assert!(
+            with_path
+                .issues
+                .iter()
+                .any(|e| e.message.contains("args cannot be combined"))
+        );
+        let ignored = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "suspend"
+  aumid = "x!App"
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            ignored
+                .issues
+                .iter()
+                .any(|e| e.message.contains("aumid is only valid"))
+        );
+        let empty = parse(
+            r#"
+[[profile]]
+name = "a"
+  [[profile.app]]
+  exe = "Copilot.exe"
+  action = "start"
+  aumid = ""
+"#,
+        )
+        .unwrap_err();
+        assert!(
+            empty
+                .issues
+                .iter()
+                .any(|e| e.message.contains("aumid must be"))
+        );
     }
 }

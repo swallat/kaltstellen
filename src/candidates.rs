@@ -16,6 +16,8 @@ pub enum Source {
     Autostart,
     StartMenu,
     Running,
+    /// A packaged program, started by its app id.
+    Store,
 }
 
 impl Source {
@@ -24,6 +26,7 @@ impl Source {
             Self::Autostart => "autostart",
             Self::StartMenu => "start_menu",
             Self::Running => "running",
+            Self::Store => "store",
         }
     }
 }
@@ -43,6 +46,8 @@ pub struct Candidate {
     /// The shortcut asks to run as administrator (`SLDF_RUNAS_USER`).
     pub elevated: bool,
     pub recommended: bool,
+    /// The app id of a Store candidate (then `path` and `args` are empty).
+    pub aumid: Option<String>,
 }
 
 /// Programs that only start another program; a `Run` value or shortcut
@@ -220,6 +225,7 @@ mod tests {
             cwd: None,
             elevated: false,
             recommended: false,
+            aumid: None,
         }
     }
 

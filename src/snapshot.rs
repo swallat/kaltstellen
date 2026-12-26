@@ -481,6 +481,7 @@ mod tests {
                     restart_on_neutral: false,
                     args: Vec::new(),
                     cwd: None,
+                    aumid: None,
                 },
                 Stopped {
                     exe: "gone.exe".into(),
@@ -488,6 +489,7 @@ mod tests {
                     restart_on_neutral: false,
                     args: Vec::new(),
                     cwd: None,
+                    aumid: None,
                 },
             ],
             ..State::default()
