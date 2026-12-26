@@ -28,18 +28,18 @@ function parseHotkey(text) {
   const keyName = parts.pop();
   const seen = new Set();
   for (const part of parts) {
-    const name = { ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win' }[part.toLowerCase()];
+    const name = new Map([['ctrl', 'Ctrl'], ['control', 'Ctrl'], ['alt', 'Alt'], ['shift', 'Shift'], ['win', 'Win']]).get(part.toLowerCase());
     if (!name) return { error: `unknown modifier "${part}" in hotkey "${text}"` };
     if (seen.has(name)) return { error: `modifier "${part}" appears twice in hotkey "${text}"` };
     seen.add(name);
   }
   const named = ['Space', 'Tab', 'Enter', 'Esc', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Up', 'Right', 'Down', 'Pause'];
-  const alias = { escape: 'esc', return: 'enter', del: 'delete', ins: 'insert', pgup: 'pageup', pgdn: 'pagedown' };
+  const alias = new Map([['escape', 'esc'], ['return', 'enter'], ['del', 'delete'], ['ins', 'insert'], ['pgup', 'pageup'], ['pgdn', 'pagedown']]);
   const lower = keyName.toLowerCase();
   let key = null;
   if (/^[a-z0-9]$/i.test(keyName)) key = keyName.toUpperCase();
   else if (/^f([1-9]|1[0-9]|2[0-4])$/i.test(keyName)) key = keyName.toUpperCase();
-  else key = named.find((n) => n.toLowerCase() === (alias[lower] || lower)) || null;
+  else key = named.find((n) => n.toLowerCase() === (alias.get(lower) || lower)) || null;
   if (!key) return { error: `unknown key "${keyName}" in hotkey "${text}"` };
   if (!seen.size && !/^F\d+$/.test(key)) return { error: `hotkey "${text}" needs at least one modifier (Ctrl, Alt, Shift, Win)` };
   const mods = ['Ctrl', 'Shift', 'Alt', 'Win'].filter((x) => seen.has(x));

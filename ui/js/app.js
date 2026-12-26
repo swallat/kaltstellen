@@ -933,7 +933,11 @@ $('neutral-hotkey-form').addEventListener('submit', async (event) => {
   input.dataset.pending = '1';
   const reply = await call('set_neutral_hotkey', { hotkey: input.value.trim() });
   delete input.dataset.pending;
-  if (reply.ok) renderNeutralHotkey();
+  if (reply.ok) {
+    // Also while focused (Enter): show the canonical form that was saved.
+    input.value = state.neutral_hotkey || '';
+    renderNeutralHotkey();
+  }
   else input.setAttribute('aria-invalid', 'true');
 });
 $('neutral-hotkey').addEventListener('input', () => $('neutral-hotkey').removeAttribute('aria-invalid'));
