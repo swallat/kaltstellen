@@ -278,9 +278,23 @@
           <section class="group" id="helper" aria-labelledby="g-helper">
             <header>
               <h3 id="g-helper">Background helper</h3>
-              <p>Optional. kaltstellen works completely without it, also as a portable copy. Installing it needs administrator rights once; the window itself stays unelevated.</p>
+              <p>Optional. A small Windows service with administrator rights. It lets kaltstellen do what your own account cannot. Without it kaltstellen stays fully usable, also as a portable copy, for programs that run under your account.</p>
             </header>
             <div class="rows">
+              <div class="row">
+                <div><p class="label">What it adds</p>
+                  <ul class="hint" id="helper-benefits">
+                    <li><strong>Programs that run as administrator.</strong> Freeze, resume or end programs that were started elevated. Without it, kaltstellen cannot touch them. An administrator has to switch this on and allow each program first (see the README).</li>
+                    <li><strong>Windows services.</strong> A profile can stop services (for example Spooler) and start them again when you switch to neutral. Without it, service steps are reported as not done. An administrator has to switch this on and allow each service first (see the README).</li>
+                    <li><strong>New programs while a profile is active.</strong> Notices a program that starts after you applied a profile and, if you want, points at it. With the profile option <span class="mono">watch</span>, a program the profile stops or freezes is handled again without a click. Without the helper, kaltstellen only looks when you switch.</li>
+                    <li><strong>Network use per program.</strong> Shows how much each program sends and receives. Without it, the network figures are not shown.</li>
+                  </ul></div>
+              </div>
+              <div class="row">
+                <div><p class="label">Security</p>
+                  <p class="hint">Installing, switching its roles and removing it need administrator rights (UAC). The window and tray stay unelevated. The helper only acts on programs and services that an administrator put on an allow list, and never on core Windows programs or essential services such as Windows Defender and the firewall.</p>
+                  <p class="hint">It sees program names, folders and traffic volume, not addresses, content or window titles, and keeps that in memory only. On disk it writes only its settings, a short log and the list of programs it froze. It runs from a protected copy in Program Files; use Update after a new kaltstellen version. Remove deletes the service, the copy and its settings.</p></div>
+              </div>
               <div class="row">
                 <div><p class="label">Helper service <span class="status-pill" id="helper-pill"></span></p>
                   <p class="hint" id="helper-state" aria-live="polite"></p>
