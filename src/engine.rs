@@ -593,6 +593,7 @@ impl Run<'_> {
                 on_timeout,
                 restart_on_neutral,
                 args,
+                args_set,
                 cwd,
             } = &app.action
             else {
@@ -638,7 +639,7 @@ impl Run<'_> {
             let launch = (*restart_on_neutral)
                 .then(|| process::launch_of(&processes, &app.exe, app.path.as_deref()))
                 .flatten();
-            if args.is_empty() && launch.as_ref().is_some_and(|l| !l.args_known) {
+            if args.is_empty() && !*args_set && launch.as_ref().is_some_and(|l| !l.args_known) {
                 warn!(
                     "{}: its command line cannot be read; it will be restarted without arguments",
                     app.exe
@@ -649,7 +650,8 @@ impl Run<'_> {
                 .clone()
                 .or_else(|| launch.as_ref().map(|l| l.image.clone()))
                 .or_else(|| image_of(&processes, &app.exe));
-            let args = if args.is_empty() {
+            // M8: `args = []` in the entry is a choice: no arguments.
+            let args = if args.is_empty() && !*args_set {
                 launch.map(|l| l.args).unwrap_or_default()
             } else {
                 args.clone()
@@ -1254,6 +1256,7 @@ mod tests {
                     on_timeout: crate::config::OnTimeout::Kill,
                     restart_on_neutral: false,
                     args: Vec::new(),
+                    args_set: false,
                     cwd: None,
                 },
             ),

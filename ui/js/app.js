@@ -587,6 +587,7 @@ function entryPayload(e, change = {}) {
     path: e.path || null,
     action: e.action,
     args: e.args,
+    args_set: !!e.args_set,
     cwd: e.cwd || null,
     on_timeout: e.on_timeout,
     restart_on_neutral: e.restart_on_neutral,
@@ -1268,7 +1269,7 @@ async function takeOver(row) {
   const from = other.entries.find((e) => sameProgram(e, row));
   if (!from) return;
   const edit = {
-    exe: from.exe, path: from.path, action: from.action, args: from.args, cwd: from.cwd,
+    exe: from.exe, path: from.path, action: from.action, args: from.args, args_set: !!from.args_set, cwd: from.cwd,
     on_timeout: from.on_timeout, restart_on_neutral: from.restart_on_neutral,
     trim: from.trim, confirmed: from.confirmed,
   };
@@ -1963,6 +1964,8 @@ async function loadCandidates() {
       $('e-path').value = c.path;
       $('e-args').value = c.args.join('\n');
       $('e-cwd').value = c.cwd || '';
+      if (editing) editing.argsSet = true;
+      $('e-args-note').hidden = c.args.length > 0 || $('e-action').value !== 'stop';
       $('entry-error').textContent = '';
     });
     list.append(el('li', { class: c.recommended ? 'sug rec' : 'sug' }, body, use));
@@ -1981,7 +1984,7 @@ async function loadCandidates() {
 
 function editEntry(index) {
   const e = current().entries[index];
-  editing = { index };
+  editing = { index, argsSet: !!e.args_set };
   $('entry-title').textContent = `Edit ${e.exe}`;
   $('e-exe').value = e.exe;
   $('e-path').value = e.path || '';
@@ -1990,6 +1993,7 @@ function editEntry(index) {
   $('e-restart').checked = e.restart_on_neutral;
   $('e-args').value = e.args.join('\n');
   $('e-cwd').value = e.cwd || '';
+  $('e-args-note').hidden = !(e.action === 'stop' && e.args_set && !e.args.length);
   $('e-trim').checked = e.trim ?? state.default_trim;
   $('e-confirmed').checked = e.confirmed;
   $('entry-error').textContent = '';
@@ -2054,6 +2058,8 @@ $('entry-form').addEventListener('submit', async (event) => {
     path: $('e-path').value.trim() || null,
     action,
     args: $('e-args').value.split('\n').map((a) => a.trim()).filter(Boolean),
+    // M8: `Use` on a line without arguments means "start with none".
+    args_set: !!(editing && editing.argsSet),
     cwd: $('e-cwd').value.trim() || null,
     on_timeout: $('e-timeout').value,
     restart_on_neutral: action === 'stop' && $('e-restart').checked,

@@ -160,6 +160,10 @@ pub enum AppAction {
         restart_on_neutral: bool,
         /// Arguments and folder for the restart on `neutral`.
         args: Vec<String>,
+        /// M8: `args` is written in the file, also as `args = []`: start
+        /// with exactly these arguments, not with those the running
+        /// process had (P5). Omitted: P5 as before.
+        args_set: bool,
         cwd: Option<PathBuf>,
     },
     Suspend {
@@ -746,6 +750,7 @@ impl Check<'_> {
                 Action::Stop => AppAction::Stop {
                     on_timeout: raw.on_timeout.map_or(OnTimeout::Kill, Spanned::into_inner),
                     restart_on_neutral: restart,
+                    args_set: raw.args.is_some(),
                     args: raw.args.map(Spanned::into_inner).unwrap_or_default(),
                     cwd: self.absolute_path(raw.cwd.as_ref(), "cwd"),
                 },
@@ -1010,6 +1015,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                         on_timeout: OnTimeout::Keep,
                         restart_on_neutral: true,
                         args: Vec::new(),
+                        args_set: false,
                         cwd: None,
                     },
                     confirmed: false,
@@ -1038,6 +1044,7 @@ name = "a"
                     on_timeout: OnTimeout::Kill,
                     restart_on_neutral: false,
                     args: Vec::new(),
+                    args_set: false,
                     cwd: None,
                 },
                 confirmed: false,
@@ -1199,6 +1206,7 @@ name = "a"
                 on_timeout: OnTimeout::Kill,
                 restart_on_neutral: true,
                 args: vec!["--minimized".into()],
+                args_set: true,
                 cwd: Some(PathBuf::from("C:\\chat")),
             }
         );

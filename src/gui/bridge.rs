@@ -414,6 +414,9 @@ pub struct EntryView {
     pub path: Option<String>,
     pub action: &'static str,
     pub args: Vec<String>,
+    /// M8: `args` is written in the file, also when it is empty (a stop
+    /// entry then restarts with exactly these arguments).
+    pub args_set: bool,
     pub cwd: Option<String>,
     pub on_timeout: &'static str,
     pub restart_on_neutral: bool,
@@ -655,6 +658,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         path: path_text(&app.path),
         action: "ignore",
         args: Vec::new(),
+        args_set: false,
         cwd: None,
         on_timeout: "kill",
         restart_on_neutral: false,
@@ -673,9 +677,11 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
             on_timeout,
             restart_on_neutral,
             args,
+            args_set,
             cwd,
         } => {
             view.action = "stop";
+            view.args_set = *args_set;
             view.on_timeout = if *on_timeout == OnTimeout::Keep {
                 "keep"
             } else {

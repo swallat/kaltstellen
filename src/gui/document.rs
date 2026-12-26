@@ -541,7 +541,10 @@ impl Document {
                 _ => false,
             };
             if launch {
-                if !edit.args.is_empty() {
+                // `args = []` only for a stop entry: a start entry has no
+                // runtime arguments to override.
+                let explicit_empty = edit.args_set && edit.action == Action::Stop;
+                if !edit.args.is_empty() || explicit_empty {
                     let args: toml_edit::Array = edit.args.iter().map(String::as_str).collect();
                     wanted.push(("args", args.into()));
                 }
@@ -665,6 +668,10 @@ pub struct EntryEdit {
     pub action: Action,
     #[serde(default)]
     pub args: Vec<String>,
+    /// M8: write `args = []` when `args` is empty (restart without
+    /// arguments instead of with those of the running process).
+    #[serde(default)]
+    pub args_set: bool,
     #[serde(default)]
     pub cwd: Option<String>,
     #[serde(default = "kill")]
@@ -939,6 +946,38 @@ hotkey = "Ctrl+Shift+Alt+F1"
     }
 
     #[test]
+    fn m8_args_set_writes_an_empty_args_list_for_a_stop_entry_and_it_round_trips() {
+        let text = "[[profile]]\nname = \"chat\"\n\n  [[profile.app]]\n  exe = \"chat.exe\"\n  action = \"stop\"\n";
+        let mut d = Document::from_text(Path::new("config.toml"), text).unwrap();
+        let mut stop = edit(Action::Stop);
+        stop.restart_on_neutral = true;
+        stop.args_set = true;
+        d.update_entry("chat", 0, &stop).unwrap();
+        assert!(d.text().contains("args = []"), "{}", d.text());
+        match &d.config().profiles[0].apps[0].action {
+            config::AppAction::Stop { args, args_set, .. } => {
+                assert!(args.is_empty());
+                assert!(*args_set);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Without the flag the key is gone again: P5 applies.
+        stop.args_set = false;
+        d.update_entry("chat", 0, &stop).unwrap();
+        assert!(!d.text().contains("args"), "{}", d.text());
+        match &d.config().profiles[0].apps[0].action {
+            config::AppAction::Stop { args_set, .. } => assert!(!*args_set),
+            other => panic!("{other:?}"),
+        }
+        // A start entry never gets `args = []`.
+        let mut start = edit(Action::Start);
+        start.path = Some("C:\\chat\\chat.exe".into());
+        start.args_set = true;
+        d.update_entry("chat", 0, &start).unwrap();
+        assert!(!d.text().contains("args"), "{}", d.text());
+    }
+
+    #[test]
     fn p6_confirmed_is_written_for_warn_list_programs() {
         let mut d = doc();
         d.add_entry("focus", "anydesk.exe", None, None, true)
@@ -953,6 +992,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
             path: None,
             action,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
             on_timeout: config::OnTimeout::Kill,
             restart_on_neutral: false,
@@ -980,6 +1020,7 @@ hotkey = "Ctrl+Shift+Alt+F1"
                 on_timeout: config::OnTimeout::Keep,
                 restart_on_neutral: true,
                 args: vec!["--min".into(), "a b".into()],
+                args_set: true,
                 cwd: Some(PathBuf::from("C:\\chat")),
             }
         );
@@ -1212,6 +1253,7 @@ name = "music"
             path: None,
             action: Action::Stop,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
             on_timeout: config::OnTimeout::Keep,
             restart_on_neutral: false,

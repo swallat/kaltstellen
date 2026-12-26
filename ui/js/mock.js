@@ -233,6 +233,7 @@ function handle(message) {
         on_timeout: e.on_timeout || 'kill', restart_on_neutral: !!e.restart_on_neutral,
         trim: e.action === 'suspend' ? (e.trim ?? true) : null, confirmed: !!e.confirmed,
       });
+      profile.entries[m.index].args_set = !!e.args_set;
       state.status = `${e.exe} in "${profile.name}" changed; saved.`;
       return { ok: true };
     }

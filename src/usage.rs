@@ -634,6 +634,7 @@ mod tests {
             on_timeout: OnTimeout::Kill,
             restart_on_neutral: false,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
         }
     }

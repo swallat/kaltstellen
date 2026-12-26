@@ -261,19 +261,19 @@ impl Host for RealHost {
         use crate::candidates::{Candidate, Source, arrange};
         let mut list = crate::win32::sources::read(exe, path);
         // The running process, as P5 reads it today (last line).
-        if let Some(launch) = self.launch_of(exe, path) {
-            if launch.args_known {
-                list.push(Candidate {
-                    source: Source::Running,
-                    also: Vec::new(),
-                    name: exe.to_owned(),
-                    path: launch.image,
-                    args: launch.args,
-                    cwd: None,
-                    elevated: false,
-                    recommended: false,
-                });
-            }
+        if let Some(launch) = self.launch_of(exe, path)
+            && launch.args_known
+        {
+            list.push(Candidate {
+                source: Source::Running,
+                also: Vec::new(),
+                name: exe.to_owned(),
+                path: launch.image,
+                args: launch.args,
+                cwd: None,
+                elevated: false,
+                recommended: false,
+            });
         }
         arrange(list, exe)
     }
