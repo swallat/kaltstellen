@@ -269,6 +269,16 @@ function handle(message) {
         : `${m.added} program${m.added === 1 ? '' : 's'} added to "${m.profile}"; saved.`;
       return { ok: true };
     }
+    case 'launch_candidates': {
+      const known = {
+        'chat.exe': [
+          { source: 'autostart', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized'], cwd: null, elevated: false, recommended: true },
+          { source: 'start_menu', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: [], cwd: 'C:\\Program Files\\Chat', elevated: false, recommended: false },
+          { source: 'running', also: [], name: 'chat.exe', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized', '--updated-from=4.2'], cwd: null, elevated: false, recommended: false },
+        ],
+      };
+      return { ok: true, data: { candidates: known[String(m.exe).toLowerCase()] || [], refused: false } };
+    }
     case 'launch_of': {
       // Programs of the mock that "run" with arguments.
       const known = { 'chrome.exe': ['C:\\Program Files\\Chrome\\chrome.exe', ['--profile-directory=Default']] };

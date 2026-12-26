@@ -616,6 +616,9 @@ function entryChips(e) {
   }
   if (e.action === 'start' && e.args.length) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `Arguments: ${e.args.join(' ')}` }));
   if (e.action === 'start' && e.cwd) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `In ${e.cwd}` }));
+  if ((e.action === 'start' || (e.action === 'stop' && e.restart_on_neutral)) && suggestionHints.has(`${current().name}\n${entryKey(e)}`)) {
+    chips.push(el('span', { class: 'hint', title: 'Open Details to see where it is normally started from', text: 'Suggestions available' }));
+  }
   if (e.protection === 'warn' && entryTouches(e.action)) {
     const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, 'On the warn list: kaltstellen touches it only after you confirm');
     if (e.confirmed) confirm.setAttribute('aria-disabled', 'true');
@@ -744,6 +747,23 @@ async function entrySet(keys, change) {
 /** How the running program of entry `e` was started: `{path, args}`, or
  * `null` if it does not run or cannot be read. Only its own file counts when
  * the entry has a path. */
+/** M8: programs whose dialog found a suggestion that differs from the entry
+ * (profile and entry key); the row shows a hint for them. Kept while the
+ * window is open; nothing is read for the rows (the dialog reads). */
+const suggestionHints = new Set();
+
+const sourceLabel = {
+  autostart: 'Autostart',
+  start_menu: 'Start menu',
+  running: 'Running process (as it runs now)',
+};
+
+/** The command line of a suggestion as text. */
+function candidateLine(c) {
+  const quote = (a) => (/[\s"]/.test(a) || a === '' ? `"${a.replace(/"/g, '\\"')}"` : a);
+  return [c.path, ...c.args.map(quote)].join(' ');
+}
+
 async function detectLaunch(e) {
   const reply = await call('launch_of', { exe: e.exe, path: e.path || null });
   return reply.ok && reply.data && reply.data.found ? reply.data : null;
@@ -1904,6 +1924,61 @@ function showOptions() {
   $('e-warn').textContent = warn ? `${$('e-exe').value} is on the warn list (remote access, drivers, security or developer tools).` : '';
 }
 
+/** M8: reads the suggestions for the program of the open dialog and lists
+ * them. Only on the owner's action: the dialog opening and `Read again`. */
+async function loadCandidates() {
+  const box = $('e-cand');
+  const exe = $('e-exe').value.trim();
+  const action = $('e-action').value;
+  const wants = exe && (action === 'start' || (action === 'stop' && $('e-restart').checked));
+  box.hidden = !wants;
+  if (!wants) return;
+  const list = $('e-cand-list');
+  list.replaceChildren();
+  $('e-cand-note').textContent = 'Reading…';
+  const reply = await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true });
+  // The dialog may have moved on to another entry meanwhile.
+  if ($('e-exe').value.trim() !== exe) return;
+  const data = reply.ok ? reply.data : { candidates: [], refused: false };
+  list.replaceChildren();
+  if (data.refused) {
+    $('e-cand-note').textContent = `${exe} is protected by kaltstellen; it gets no suggestions.`;
+    return;
+  }
+  if (!data.candidates.length) {
+    $('e-cand-note').textContent = `No Start menu entry, autostart entry or running process found for ${exe}. When it is stopped, kaltstellen starts it with the arguments it has at that moment.`;
+    return;
+  }
+  $('e-cand-note').textContent = 'Read from this computer when this dialog opened. Nothing is saved until you click Use and Save.';
+  for (const c of data.candidates) {
+    const label = [sourceLabel[c.source] || c.source, ...c.also.map((s) => sourceLabel[s] || s)].join(' and ');
+    const title = c.source === 'running' ? label : `${label}: “${c.name}”`;
+    const head = el('span', { class: 'src', text: title });
+    if (c.recommended) head.append(el('span', { class: 'tag', text: 'recommended' }));
+    const body = el('div', {}, head, el('code', { text: candidateLine(c) }));
+    if (c.cwd) body.append(el('code', { text: `in ${c.cwd}` }));
+    if (c.elevated) body.append(el('span', { class: 'warn-note', text: 'It asks for administrator rights; kaltstellen does not start elevated programs.' }));
+    const use = el('button', { type: 'button', class: c.recommended ? 'button small primary' : 'button small', text: 'Use' });
+    use.addEventListener('click', () => {
+      $('e-path').value = c.path;
+      $('e-args').value = c.args.join('\n');
+      $('e-cwd').value = c.cwd || '';
+      $('entry-error').textContent = '';
+    });
+    list.append(el('li', { class: c.recommended ? 'sug rec' : 'sug' }, body, use));
+  }
+  // The row shows a hint when a suggestion differs from the entry.
+  if (editing) {
+    const entry = current().entries[editing.index];
+    const same = (c) => c.path.toLowerCase() === (entry.path || '').toLowerCase()
+      && c.args.join('\n') === entry.args.join('\n') && (c.cwd || '') === (entry.cwd || '');
+    const key = `${current().name}\n${entryKey(entry)}`;
+    const had = suggestionHints.has(key);
+    if (data.candidates.some((c) => !same(c))) suggestionHints.add(key); else suggestionHints.delete(key);
+    if (had !== suggestionHints.has(key)) render();
+  }
+}
+
 function editEntry(index) {
   const e = current().entries[index];
   editing = { index };
@@ -1921,6 +1996,7 @@ function editEntry(index) {
   showOptions();
   showEntrySuggestion(e);
   openDialog($('entry-dialog'));
+  loadCandidates();
 }
 
 /** H3: the mildest action for what the program probably is, offered next to
@@ -1967,7 +2043,8 @@ async function detectIntoForm(overwrite) {
   if (overwrite || !$('e-args').value.trim()) $('e-args').value = found.args.join('\n');
   if (!found.args_known) $('entry-error').textContent = 'Its arguments cannot be read (the program is protected, elevated or has unusual arguments); only the path is taken over where it was empty.';
 }
-$('e-restart').addEventListener('change', showOptions);
+$('e-restart').addEventListener('change', () => { showOptions(); loadCandidates(); });
+$('e-cand-again').addEventListener('click', () => loadCandidates());
 
 $('entry-form').addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -312,5 +312,14 @@ label.inline { display: inline-flex; align-items: center; gap: var(--space-1); f
 .chip[aria-disabled="true"] { cursor: default; }
 .seg button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .chip.static { cursor: default; border-style: dashed; }
+.cand { display: grid; gap: var(--space-2); }
+.cand-head { display: flex; gap: var(--space-2); align-items: center; }
+.sug-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.sug { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: start; border: 1px solid var(--color-line); border-radius: 8px; padding: var(--space-2) var(--space-3); background: var(--color-surface); }
+.sug.rec { border-color: var(--color-accent, currentColor); }
+.sug .src { font-weight: 600; font-size: 0.8125rem; }
+.sug code { display: block; font-size: 0.8125rem; word-break: break-all; color: var(--color-muted); margin-top: 2px; }
+.sug .tag { font-size: 0.75rem; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--color-line); margin-left: 6px; }
+.sug .warn-note { font-size: 0.75rem; color: var(--color-muted); }
 .undo-bar { position: sticky; bottom: var(--space-3); display: flex; gap: var(--space-3); align-items: center; margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--color-topbar); color: var(--color-on-topbar); }
 .undo-bar[hidden] { display: none; }

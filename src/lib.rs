@@ -26,6 +26,7 @@
 #![deny(unsafe_code)]
 
 pub mod autostart;
+pub mod candidates;
 pub mod cli;
 pub mod compare;
 pub mod config;

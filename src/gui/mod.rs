@@ -253,6 +253,31 @@ impl Host for RealHost {
         crate::process::launch_of(&snapshot.program(exe), exe, path)
     }
 
+    fn launch_candidates(
+        &self,
+        exe: &str,
+        path: Option<&Path>,
+    ) -> Vec<crate::candidates::Candidate> {
+        use crate::candidates::{Candidate, Source, arrange};
+        let mut list = crate::win32::sources::read(exe, path);
+        // The running process, as P5 reads it today (last line).
+        if let Some(launch) = self.launch_of(exe, path) {
+            if launch.args_known {
+                list.push(Candidate {
+                    source: Source::Running,
+                    also: Vec::new(),
+                    name: exe.to_owned(),
+                    path: launch.image,
+                    args: launch.args,
+                    cwd: None,
+                    elevated: false,
+                    recommended: false,
+                });
+            }
+        }
+        arrange(list, exe)
+    }
+
     fn icons(&self, wanted: &[bridge::Wanted], size: u32) -> Vec<Option<String>> {
         let started = std::time::Instant::now();
         let running = Snapshot::take()
