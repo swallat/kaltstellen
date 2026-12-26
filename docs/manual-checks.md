@@ -145,7 +145,7 @@ main session made them; they show the views below in light and dark.
     protected one such as `C:\Windows\explorer.exe` is refused with the
     reason in the status line; a program already in the profile is refused
     as a duplicate). Drop three `.exe` files at once: all three are added.
-    Drop a `.txt` file, a shortcut (`.lnk`) and a folder together with one
+    Drop a `.txt` file, a shortcut (`.lnk`, refused until the shortcut resolving decided on 2026-12-26 is built) and a folder together with one
     `.exe`: the `.exe` is added, the status line says `1 of 4 added …
     Not added: …` and names each refused item and why; click into another
     window and back: the summary is still there. Drop an `.exe` from a

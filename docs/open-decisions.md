@@ -71,7 +71,8 @@ which the owner asked for on 2026-11-23 (spec section 8):
 5. **M2 drop target**: anywhere in the window while a profile is shown,
    including the open `Add a program` dialog; nothing during other
    dialogs; at most 64 files per drop; shortcuts (`.lnk`) are refused like
-   other non-`.exe` files instead of being resolved; only files on a fixed
+   other non-`.exe` files instead of being resolved (superseded on
+   2026-12-26: they are to be resolved); only files on a fixed
    local disk (as for icons), checked before any file access.
 6. **M2 navigation**: the page takes every drop, so the WebView never opens
    a dropped file; the existing navigation guard stays as the second line.
@@ -412,7 +413,8 @@ Decided to be settled later, at the point named:
    [design-elevated-helper.md](design-elevated-helper.md) stays a proposal, to be decided in detail later. Superseded for the optional helper by "Decided: optional background helper" above; the helper note now covers services too.
 3. **Update signing (UP1)**: integrity by SHA-256 from `checksums.txt` only
    for now. Signing (Authenticode certificate or an own key pair) is decided
-   together with the release pipeline.
+   together with the release pipeline. Superseded: decided on 2026-12-26
+   (minisign), see "Decided by the owner on 2026-12-26".
 
 ## Assumptions confirmed by the owner on 2026-11-23
 

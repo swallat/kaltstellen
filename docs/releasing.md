@@ -66,7 +66,7 @@ uploaded, so the updater never sees a release without its files.
 The daily maintenance task may create the next version tag by itself when
 security fixes are merged and not released yet. The rules are in
 [maintenance.md](maintenance.md#security-releases). Such a tag is not
-signed. Every other release is tagged by the maintainer as described above.
+signed (the release's `checksums.txt` is, once signing is built). Every other release is tagged by the maintainer as described above.
 
 ## Not there yet
 

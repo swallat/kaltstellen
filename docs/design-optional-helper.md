@@ -415,7 +415,7 @@ a one-shot `kaltstellen switch` from a prompt does not use it).
 - `resume`: the same kind of refusal on a recorded process makes the engine
   ask the helper to resume it; if that fails the record stays for the next
   attempt.
-- `stop`: elevated processes are ended by the helper at once (no graceful
+- `stop`: elevated processes are ended by the helper after `stop_timeout_s` (no graceful
   close, as the spec says `stop` is `terminate` for them); the others take
   the normal path. A refusal by the helper leaves the process to the normal
   step, which reports `NeedsAdmin`.
