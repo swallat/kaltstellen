@@ -145,12 +145,20 @@ jobs:
       # docs/signing.md). The tool is pinned and built from its locked
       # dependencies; the secret is only in the environment of the step
       # that signs.
+      # Only the list of trusted keys, to check the signature against it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: src/update/trusted-keys.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Install the signing tool
         run: cargo install --locked rsign2 --version 0.7.0 --root "$RUNNER_TEMP/rsign"
       - name: Sign checksums.txt
         working-directory: dist
         env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          # Only a real release gets the secret; a dry run (pull request,
+          # by hand) always signs with a throwaway key.
+          MINISIGN_SECRET_KEY: ${{ needs.version.outputs.publish == 'true' && secrets.MINISIGN_SECRET_KEY || '' }}
           PUBLISH: ${{ needs.version.outputs.publish }}
           WORKSPACE_KEYS: ${{ github.workspace }}/src/update/trusted-keys.txt
         run: |
@@ -161,7 +169,13 @@ jobs:
           if [ -n "$MINISIGN_SECRET_KEY" ]; then
             printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keydir/secret.key"
           elif [ "$PUBLISH" = "true" ]; then
-            echo "::warning title=Release not signed::The secret MINISIGN_SECRET_KEY is not set. checksums.txt.minisig is not published; clients that embed a key will refuse this release."
+            if grep -Eq '^[^#[:space:]]' "$WORKSPACE_KEYS"; then
+              # Clients that list a key refuse an unsigned release (KS809),
+              # so publishing one would stop every update.
+              echo "::error title=Release not signed::The secret MINISIGN_SECRET_KEY is not set, but trusted-keys.txt lists a key: an unsigned release would be refused by every client. Set the secret (docs/signing.md) and run the release again."
+              exit 1
+            fi
+            echo "::warning title=Release not signed::The secret MINISIGN_SECRET_KEY is not set and no key is listed; the release is published unsigned."
             exit 0
           else
             # Dry run without the secret: prove the pipeline with a throwaway key.
@@ -179,6 +193,7 @@ jobs:
             ok=true; trusted=true
           else
             while read -r key; do
+              key="${key%$'\r'}"
               case "$key" in ""|"#"*) continue;; esac
               trusted=true
               if "$rsign" verify -P "$key" -x checksums.txt.minisig checksums.txt; then ok=true; fi

@@ -73,7 +73,9 @@ signed. Every other release is tagged by the maintainer as described above.
 The release workflow signs `checksums.txt` with the secret
 `MINISIGN_SECRET_KEY` and publishes `checksums.txt.minisig`; setup, order
 and key change are in [signing.md](signing.md). Without the secret the
-release is published unsigned, with a warning.
+release fails while `trusted-keys.txt` lists a key (clients would refuse an
+unsigned one); with no key listed it is published unsigned, with a warning.
+Only a real release gets the secret, a dry run signs with a throwaway key.
 
 ## Not there yet
 

@@ -25,10 +25,9 @@ before the next tag.
    minisign -G -W -p kaltstellen.pub -s kaltstellen.key
    ```
 
-   Both algorithms minisign offers work: Ed25519 (`minisign -G -W` on older
-   versions, or with the option for it) and the post-quantum SLH-DSA (the
-   default of newer versions; its signature file is about 10 KiB). The
-   client reads either.
+   Either algorithm works: Ed25519 and the post-quantum SLH-DSA (the
+   default of newer minisign versions, signature file about 10 KiB). The
+   workflow and the client take the algorithm from the key.
 2. Store the **content** of `kaltstellen.key` in the repository secret
    `MINISIGN_SECRET_KEY` (Settings, Secrets and variables, Actions, New
    repository secret). Keep a copy of the file in a password manager; losing
@@ -49,12 +48,14 @@ tagged while the secret is missing) are refused by clients that list a key:
 they stay on their version and show `KS809`.
 
 While `trusted-keys.txt` lists no key, updates are checked by SHA-256 only
-and the workflow only warns that the release is unsigned.
+and the workflow only warns that the release is unsigned. Once a key is
+listed, a release without the secret fails instead of being published.
 
 ## Dry run
 
 The release workflow on a pull request or by hand signs with a throwaway key
-and verifies the result, without publishing the signature. It shows that the
+(the secret is only given to a real release) and verifies the result,
+without publishing the signature. It shows that the
 signing step works before a real tag is pushed.
 
 ## Changing the key, or adding another algorithm
