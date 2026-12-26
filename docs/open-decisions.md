@@ -18,7 +18,8 @@ built.
    Costs nothing. Known limit: whoever can change the workflow or read the
    secret can still publish a signed release, so this guards less against a
    taken-over repository account than an offline key would. Security
-   releases made by the maintenance task are signed too. Not built yet.
+   releases made by the maintenance task are signed too. Not built yet; how the client verifies Ed25519 on every supported
+   Windows version is still to be settled when it is built.
 2. **Signature verdicts (M2 detail 6)**: kept as built. An unknown root
    (`CERT_E_UNTRUSTEDROOT`) and the other "cannot be decided from local
    data" results stay neutral (`signature not verifiable here`), also for
@@ -390,7 +391,7 @@ Decided by the owner on 2026-11-24:
 5. The allow list of elevated programs is changed only from an elevated
    prompt (`kaltstellen helper allow ...`), not from the window.
 
-**[assumed]** until reviewed: the protected copy in `%ProgramFiles%` updated by
+**[decided]** (confirmed 2026-12-26): the protected copy in `%ProgramFiles%` updated by
 `kaltstellen helper install`, clients authenticated by owner and session (not
 by path), `stop` of an elevated program is `terminate` after the timeout.
 
