@@ -1367,7 +1367,7 @@ impl<H: Host> Bridge<H> {
                             "exe": found.exe,
                         })),
                         // Bounded, so the page can send it back in `drop_done`.
-                        Err(reason) => refused.push(reason.chars().take(500).collect()),
+                        Err(reason) => refused.push(reason.chars().take(150).collect()),
                     }
                 }
                 Ok(Some(json!({"files": files, "refused": refused})))
