@@ -1157,6 +1157,9 @@ fn resume_record(snapshot: &Snapshot, record: &Suspended, helper: bool) -> Resul
                 Ok(Some(_)) => Ok(true),
                 // The helper holds nothing for this program: it released it
                 // already (its asker was gone), so the record is stale.
+                // Known limit: a program frozen by an elevated kaltstellen
+                // without the helper would be dropped here too; the tray
+                // freezes elevated programs only through the helper.
                 Err(refusal) if crate::helper::client::was_not_frozen(&refusal) => Ok(false),
                 _ => Err(err.program(&record.exe)),
             };
