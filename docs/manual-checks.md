@@ -512,3 +512,14 @@ name = "Spooler"
    it to Start, adding `Fax`, removing it again and adding `spooler` (a
    duplicate) or `RpcSs` (refused, the error is shown) all show in the file
    at once, and a copy of the profile carries its services.
+
+## Suggested restart parameters (M8)
+
+Needs a normal desktop session with a Start menu shortcut, a `Run` entry and a Store app.
+
+1. Add a program that has a Start menu shortcut with arguments and a working folder (for example one that you edit in Explorer). Open `Details…` of its entry with `Start` or `Stop` plus `Start it again on Neutral`: the Suggestions list shows the shortcut with the same arguments and folder, in monospace, with `Use`. Nothing changes in `config.toml` until `Use` and `Save`.
+2. Put the same program in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized`: the list shows `Autostart` first with `recommended`, then the Start menu line. Disable the entry in Task Manager's Startup tab (`StartupApproved`): the autostart line is gone after `Read again`.
+3. `Use` on a shortcut without arguments for a `Stop` entry: `config.toml` has `args = []`; stop it and switch to Neutral: it restarts without the arguments the running process had. Remove the `args` line: it restarts as before (P5).
+4. A shortcut that is set to `Run as administrator` shows the note under its line.
+5. A Store app that runs (for example Copilot or Calculator): the list has one `Store app` line with its app id; `Use` and `Save` write `aumid` and remove `path`, `args` and `cwd`; stop it, switch to Neutral: it starts again through its app id. Stop it while it does not run: no Store line, the dialog says nothing was found.
+6. A hard-protected program (`lsass.exe`) gets no suggestions.

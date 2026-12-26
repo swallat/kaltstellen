@@ -44,6 +44,14 @@ pub trait Host {
     /// `None` if it does not run or cannot be read. With `path` only the
     /// program from that file counts.
     fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch>;
+    /// M8: the ways the program is normally started (autostart, Start menu,
+    /// the running process), ordered, one marked `recommended`. Read when
+    /// asked, never in the background.
+    fn launch_candidates(
+        &self,
+        exe: &str,
+        path: Option<&Path>,
+    ) -> Vec<crate::candidates::Candidate>;
     fn unassigned(&self, config: &Config, profile: &str) -> Vec<Unassigned>;
     fn dismiss(&self, profile: &str, exe: &str) -> Result<(), String>;
     /// Names (lower case) of the running programs that have an entry in the
@@ -221,6 +229,12 @@ pub enum Request {
     /// How the running program was started, to fill the path and arguments
     /// of a `start` entry (or of the restart of a `stop` entry).
     LaunchOf {
+        exe: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// M8: suggestions for the path, arguments and working folder of an entry.
+    LaunchCandidates {
         exe: String,
         #[serde(default)]
         path: Option<String>,
@@ -415,6 +429,11 @@ pub struct EntryView {
     pub path: Option<String>,
     pub action: &'static str,
     pub args: Vec<String>,
+    /// M8: `args` is written in the file, also when it is empty (a stop
+    /// entry then restarts with exactly these arguments).
+    pub args_set: bool,
+    /// M8: the app id of a packaged program.
+    pub aumid: Option<String>,
     pub cwd: Option<String>,
     pub on_timeout: &'static str,
     pub restart_on_neutral: bool,
@@ -667,6 +686,8 @@ fn entry_view(app: &App, errors: Vec<Failure>, state: &'static str) -> EntryView
         path: path_text(&app.path),
         action: "ignore",
         args: Vec::new(),
+        args_set: false,
+        aumid: app.aumid.clone(),
         cwd: None,
         on_timeout: "kill",
         restart_on_neutral: false,
@@ -687,9 +708,11 @@ fn entry_view(app: &App, errors: Vec<Failure>, state: &'static str) -> EntryView
             on_timeout,
             restart_on_neutral,
             args,
+            args_set,
             cwd,
         } => {
             view.action = "stop";
+            view.args_set = *args_set;
             view.on_timeout = if *on_timeout == OnTimeout::Keep {
                 "keep"
             } else {
@@ -1281,6 +1304,48 @@ impl<H: Host> Bridge<H> {
                     None => json!({"found": false}),
                 }))
             }
+            Request::LaunchCandidates { exe, path } => {
+                check_text(&[&exe])?;
+                if let Some(path) = &path {
+                    check_text(&[path])?;
+                    if !Path::new(path).is_absolute() {
+                        return Err("the path must be a full path".to_owned());
+                    }
+                }
+                let exe = exe.trim();
+                if exe.is_empty() || protection::of(exe) == Protection::Hard {
+                    // Nothing is read for a hard-protected program (P6).
+                    return Ok(Some(json!({"candidates": [], "refused": !exe.is_empty()})));
+                }
+                let list = self
+                    .host
+                    .launch_candidates(exe, path.as_deref().map(Path::new));
+                let fits = |c: &crate::candidates::Candidate| {
+                    c.args.len() <= 64
+                        && c.args
+                            .iter()
+                            .all(|a| a.len() <= MAX_TEXT && !a.chars().any(char::is_control))
+                };
+                let candidates: Vec<_> = list
+                    .iter()
+                    .filter(|c| fits(c))
+                    .take(64)
+                    .map(|c| {
+                        json!({
+                            "source": c.source.id(),
+                            "also": c.also.iter().map(|s| s.id()).collect::<Vec<_>>(),
+                            "name": c.name,
+                            "path": c.path.to_string_lossy(),
+                            "args": c.args,
+                            "cwd": c.cwd.as_ref().map(|d| d.to_string_lossy().into_owned()),
+                            "elevated": c.elevated,
+                            "recommended": c.recommended,
+                            "aumid": c.aumid,
+                        })
+                    })
+                    .collect();
+                Ok(Some(json!({"candidates": candidates, "refused": false})))
+            }
             Request::AddEntry {
                 profile,
                 exe,
@@ -1325,8 +1390,16 @@ impl<H: Host> Bridge<H> {
                 let mut texts = vec![profile.as_str(), entry.exe.as_str()];
                 texts.extend(entry.path.as_deref());
                 texts.extend(entry.cwd.as_deref());
+                texts.extend(entry.aumid.as_deref());
                 texts.extend(entry.args.iter().map(String::as_str));
                 check_text(&texts)?;
+                if entry
+                    .aumid
+                    .as_deref()
+                    .is_some_and(|a| a.chars().count() > 256)
+                {
+                    return Err("the app id is too long".to_owned());
+                }
                 if entry.args.len() > 64 {
                     return Err("too many arguments".to_owned());
                 }
@@ -1991,6 +2064,26 @@ mod tests {
                 args: vec!["--tray".into(), "two words".into()],
                 args_known: true,
             })
+        }
+        fn launch_candidates(
+            &self,
+            exe: &str,
+            _path: Option<&Path>,
+        ) -> Vec<crate::candidates::Candidate> {
+            if exe != "anydesk.exe" {
+                return Vec::new();
+            }
+            vec![crate::candidates::Candidate {
+                source: crate::candidates::Source::Autostart,
+                also: vec![crate::candidates::Source::StartMenu],
+                name: "AnyDesk".into(),
+                path: PathBuf::from(r"C:\Tools\AnyDesknydesk.exe"),
+                args: vec!["--tray".into()],
+                cwd: None,
+                elevated: false,
+                recommended: true,
+                aumid: None,
+            }]
         }
         fn traffic(&self, _seconds: u32) -> Option<Vec<crate::helper::events::Usage>> {
             Some(vec![crate::helper::events::Usage {
@@ -2992,6 +3085,39 @@ mod tests {
             json!({"v": 1, "id": 4, "type": "compare", "a": "focus", "b": "nope"}),
         );
         assert_eq!(unknown["ok"], false);
+    }
+
+    #[test]
+    fn m8_launch_candidates_lists_suggestions_and_checks_its_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut b, _fake) = bridge(&dir);
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 1, "type": "launch_candidates", "exe": "anydesk.exe"}),
+        );
+        let data = &reply["data"];
+        assert_eq!(data["candidates"][0]["source"], "autostart", "{reply}");
+        assert_eq!(data["candidates"][0]["also"][0], "start_menu");
+        assert_eq!(data["candidates"][0]["args"][0], "--tray");
+        assert_eq!(data["candidates"][0]["recommended"], true);
+        // Unknown program: an empty list, not an error.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 2, "type": "launch_candidates", "exe": "other.exe"}),
+        );
+        assert_eq!(reply["data"]["candidates"].as_array().unwrap().len(), 0);
+        // A hard-protected program is refused without reading anything.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 3, "type": "launch_candidates", "exe": "lsass.exe"}),
+        );
+        assert_eq!(reply["data"]["refused"], true, "{reply}");
+        // A path that is not a full path is an error.
+        let reply = send(
+            &mut b,
+            json!({"v": 1, "id": 4, "type": "launch_candidates", "exe": "anydesk.exe", "path": "x.exe"}),
+        );
+        assert_eq!(reply["ok"], false, "{reply}");
     }
 
     #[test]

@@ -713,6 +713,8 @@ function entryPayload(e, change = {}) {
     path: e.path || null,
     action: e.action,
     args: e.args,
+    args_set: !!e.args_set,
+    aumid: e.aumid || null,
     cwd: e.cwd || null,
     on_timeout: e.on_timeout,
     restart_on_neutral: e.restart_on_neutral,
@@ -740,8 +742,12 @@ function entryChips(e) {
     chips.push(chip('keep', 'Keep if it hangs', e.on_timeout === 'keep', 'Leave it running and report when it does not close in time'));
     chips.push(chip('restart', 'Restart on neutral', e.restart_on_neutral, 'Start it again when Neutral is applied'));
   }
+  if (e.aumid) chips.push(el('span', { class: 'chip static', title: e.aumid, text: 'Store app' }));
   if (e.action === 'start' && e.args.length) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `Arguments: ${e.args.join(' ')}` }));
   if (e.action === 'start' && e.cwd) chips.push(el('span', { class: 'chip static', title: 'Change in Details', text: `In ${e.cwd}` }));
+  if ((e.action === 'start' || (e.action === 'stop' && e.restart_on_neutral)) && suggestionHints.has(`${current().name}\n${entryKey(e)}`)) {
+    chips.push(el('span', { class: 'hint', title: 'Open Details to see where it is normally started from', text: 'Suggestions available' }));
+  }
   if ((e.protection === 'warn' && entryTouches(e.action)) || entryHookRisk(e, e.action)) {
     const confirm = chip('confirmed', e.confirmed ? 'Confirmed' : 'Confirm', e.confirmed, e.protection === 'warn' ? 'On the warn list: kaltstellen touches it only after you confirm' : 'May hold a global input hook: frozen, mouse or keyboard input can lag. Stop is safer. Confirm to freeze it anyway');
     if (e.confirmed) confirm.setAttribute('aria-disabled', 'true');
@@ -883,6 +889,25 @@ async function entrySet(keys, change) {
 /** How the running program of entry `e` was started: `{path, args}`, or
  * `null` if it does not run or cannot be read. Only its own file counts when
  * the entry has a path. */
+/** M8: programs whose dialog found a suggestion that differs from the entry
+ * (profile and entry key); the row shows a hint for them. Kept while the
+ * window is open; nothing is read for the rows (the dialog reads). */
+const suggestionHints = new Set();
+
+const sourceLabel = {
+  autostart: 'Autostart',
+  start_menu: 'Start menu',
+  running: 'Running process (as it runs now)',
+  store: 'Store app (started by its app id)',
+};
+
+/** The command line of a suggestion as text. */
+function candidateLine(c) {
+  if (c.aumid) return c.aumid;
+  const quote = (a) => (/[\s"]/.test(a) || a === '' ? `"${a.replace(/"/g, '\\"')}"` : a);
+  return [c.path, ...c.args.map(quote)].join(' ');
+}
+
 async function detectLaunch(e) {
   const reply = await call('launch_of', { exe: e.exe, path: e.path || null });
   return reply.ok && reply.data && reply.data.found ? reply.data : null;
@@ -1429,7 +1454,7 @@ async function takeOver(row) {
   const from = other.entries.find((e) => sameProgram(e, row));
   if (!from) return;
   const edit = {
-    exe: from.exe, path: from.path, action: from.action, args: from.args, cwd: from.cwd,
+    exe: from.exe, path: from.path, action: from.action, args: from.args, args_set: !!from.args_set, aumid: from.aumid || null, cwd: from.cwd,
     on_timeout: from.on_timeout, restart_on_neutral: from.restart_on_neutral,
     trim: from.trim, confirmed: from.confirmed,
   };
@@ -2094,9 +2119,71 @@ function showOptions() {
     : hook ? `${$('e-exe').value} may hold a global input hook: while it is frozen, mouse or keyboard input can lag. Stop is safer.` : '';
 }
 
+/** M8: reads the suggestions for the program of the open dialog and lists
+ * them. Only on the owner's action: the dialog opening and `Read again`. */
+async function loadCandidates() {
+  const box = $('e-cand');
+  const exe = $('e-exe').value.trim();
+  const action = $('e-action').value;
+  const wants = exe && (action === 'start' || (action === 'stop' && $('e-restart').checked));
+  box.hidden = !wants;
+  if (!wants) return;
+  const list = $('e-cand-list');
+  list.replaceChildren();
+  $('e-cand-note').textContent = 'Reading…';
+  const reply = await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true });
+  // The dialog may have moved on to another entry meanwhile.
+  if ($('e-exe').value.trim() !== exe) return;
+  const data = reply.ok ? reply.data : { candidates: [], refused: false };
+  list.replaceChildren();
+  if (data.refused) {
+    $('e-cand-note').textContent = `${exe} is protected by kaltstellen; it gets no suggestions.`;
+    return;
+  }
+  if (!data.candidates.length) {
+    $('e-cand-note').textContent = `No Start menu entry, autostart entry or running process found for ${exe}. When it is stopped, kaltstellen starts it with the arguments it has at that moment.`;
+    return;
+  }
+  $('e-cand-note').textContent = 'Read from this computer when this dialog opened. Nothing is saved until you click Use and Save.';
+  for (const c of data.candidates) {
+    const label = [sourceLabel[c.source] || c.source, ...c.also.map((s) => sourceLabel[s] || s)].join(' and ');
+    const title = (c.source === 'running' || c.source === 'store') ? label : `${label}: “${c.name}”`;
+    const head = el('span', { class: 'src', text: title });
+    if (c.recommended) head.append(el('span', { class: 'tag', text: 'recommended' }));
+    const body = el('div', {}, head, el('code', { text: candidateLine(c) }));
+    if (c.cwd) body.append(el('code', { text: `in ${c.cwd}` }));
+    if (c.elevated) body.append(el('span', { class: 'warn-note', text: 'It asks for administrator rights; kaltstellen does not start elevated programs.' }));
+    const use = el('button', { type: 'button', class: c.recommended ? 'button small primary' : 'button small', text: 'Use' });
+    use.addEventListener('click', () => {
+      $('e-path').value = c.path;
+      if (editing) editing.aumid = c.aumid || null;
+      $('e-args').value = c.args.join('\n');
+      $('e-cwd').value = c.cwd || '';
+      if (editing) editing.argsSet = true;
+      $('e-args-note').hidden = c.args.length > 0 || $('e-action').value !== 'stop';
+      $('entry-error').textContent = '';
+    });
+    list.append(el('li', { class: c.recommended ? 'sug rec' : 'sug' }, body, use));
+  }
+  // The row shows a hint when a suggestion differs from the entry.
+  if (editing) {
+    const entry = current().entries[editing.index];
+    const same = (c) => (c.aumid
+      ? c.aumid === (entry.aumid || '')
+      : c.path.toLowerCase() === (entry.path || '').toLowerCase()
+        && c.args.join('\n') === entry.args.join('\n') && (c.cwd || '') === (entry.cwd || '')
+        // A line without arguments still changes a stop entry that omits `args`.
+        && !(entry.action === 'stop' && !c.args.length && !entry.args_set));
+    const key = `${current().name}\n${entryKey(entry)}`;
+    const had = suggestionHints.has(key);
+    if (data.candidates.some((c) => !same(c))) suggestionHints.add(key); else suggestionHints.delete(key);
+    if (had !== suggestionHints.has(key)) render();
+  }
+}
+
 function editEntry(index) {
   const e = current().entries[index];
-  editing = { index };
+  editing = { index, argsSet: !!e.args_set, aumid: e.aumid || null };
   $('entry-title').textContent = `Edit ${e.exe}`;
   $('e-exe').value = e.exe;
   $('e-path').value = e.path || '';
@@ -2105,12 +2192,14 @@ function editEntry(index) {
   $('e-restart').checked = e.restart_on_neutral;
   $('e-args').value = e.args.join('\n');
   $('e-cwd').value = e.cwd || '';
+  $('e-args-note').hidden = !(e.action === 'stop' && e.args_set && !e.args.length);
   $('e-trim').checked = e.trim ?? state.default_trim;
   $('e-confirmed').checked = e.confirmed;
   $('entry-error').textContent = '';
   showOptions();
   showEntrySuggestion(e);
   openDialog($('entry-dialog'));
+  loadCandidates();
 }
 
 /** H3: the mildest action for what the program probably is, offered next to
@@ -2139,6 +2228,7 @@ $('e-action').addEventListener('change', () => {
   showOptions();
   // Switched to Start in the dialog: fill what is still empty.
   if ($('e-action').value === 'start' && (!$('e-path').value.trim() || !$('e-args').value.trim())) detectIntoForm(false);
+  loadCandidates();
 });
 $('e-detect').addEventListener('click', () => detectIntoForm(true));
 
@@ -2147,6 +2237,20 @@ $('e-detect').addEventListener('click', () => detectIntoForm(true));
 async function detectIntoForm(overwrite) {
   const exe = $('e-exe').value.trim();
   if (!exe) return;
+  // M8: a packaged program is detected by its app id, not by a path (only
+  // on the owner's click; the automatic fill does not read the sources).
+  const cands = overwrite
+    ? await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true })
+    : { ok: false };
+  const store = cands.ok && cands.data.candidates.find((c) => c.source === 'store');
+  if (store) {
+    $('e-path').value = '';
+    $('e-args').value = '';
+    $('e-cwd').value = '';
+    if (editing) editing.aumid = store.aumid;
+    $('entry-error').textContent = `${exe} is a Store app; it is started by its app id (${store.aumid}).`;
+    return;
+  }
   const found = await detectLaunch({ exe, path: $('e-path').value.trim() || null });
   if (!found) {
     if (overwrite) $('entry-error').textContent = `${exe} does not run (or cannot be read), so there is nothing to take over.`;
@@ -2157,16 +2261,20 @@ async function detectIntoForm(overwrite) {
   if (overwrite || !$('e-args').value.trim()) $('e-args').value = found.args.join('\n');
   if (!found.args_known) $('entry-error').textContent = 'Its arguments cannot be read (the program is protected, elevated or has unusual arguments); only the path is taken over where it was empty.';
 }
-$('e-restart').addEventListener('change', showOptions);
+$('e-restart').addEventListener('change', () => { showOptions(); loadCandidates(); });
+$('e-cand-again').addEventListener('click', () => loadCandidates());
 
 $('entry-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const action = $('e-action').value;
   const entry = {
     exe: $('e-exe').value.trim(),
-    path: $('e-path').value.trim() || null,
+    path: (editing && editing.aumid) ? null : ($('e-path').value.trim() || null),
     action,
+    aumid: (editing && editing.aumid) || null,
     args: $('e-args').value.split('\n').map((a) => a.trim()).filter(Boolean),
+    // M8: `Use` on a line without arguments means "start with none".
+    args_set: !!(editing && editing.argsSet),
     cwd: $('e-cwd').value.trim() || null,
     on_timeout: $('e-timeout').value,
     restart_on_neutral: action === 'stop' && $('e-restart').checked,

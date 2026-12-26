@@ -263,6 +263,7 @@ function handle(message) {
         on_timeout: e.on_timeout || 'kill', restart_on_neutral: !!e.restart_on_neutral,
         trim: e.action === 'suspend' ? (e.trim ?? true) : null, confirmed: !!e.confirmed,
       });
+      profile.entries[m.index].args_set = !!e.args_set;
       state.status = `${e.exe} in "${profile.name}" changed; saved.`;
       return { ok: true };
     }
@@ -305,6 +306,16 @@ function handle(message) {
         ? `${m.added} of ${total} added to "${m.profile}". Not added: ${notAdded.join('; ')}`
         : `${m.added} program${m.added === 1 ? '' : 's'} added to "${m.profile}"; saved.`;
       return { ok: true };
+    }
+    case 'launch_candidates': {
+      const known = {
+        'chat.exe': [
+          { source: 'autostart', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized'], cwd: null, elevated: false, recommended: true },
+          { source: 'start_menu', also: [], name: 'Chat', path: 'C:\\Program Files\\Chat\\chat.exe', args: [], cwd: 'C:\\Program Files\\Chat', elevated: false, recommended: false },
+          { source: 'running', also: [], name: 'chat.exe', path: 'C:\\Program Files\\Chat\\chat.exe', args: ['--minimized', '--updated-from=4.2'], cwd: null, elevated: false, recommended: false },
+        ],
+      };
+      return { ok: true, data: { candidates: known[String(m.exe).toLowerCase()] || [], refused: false } };
     }
     case 'launch_of': {
       // Programs of the mock that "run" with arguments.

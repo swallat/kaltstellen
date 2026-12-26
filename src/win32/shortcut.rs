@@ -25,7 +25,7 @@ use super::wide_path;
 const MAX_LNK_BYTES: u64 = 1024 * 1024;
 /// Characters of each text read from a shortcut (a path of up to 32,767
 /// characters is possible in theory; the tool's own limit is far lower).
-const TEXT_CHARS: usize = 4096;
+const TEXT_CHARS: usize = 16384;
 
 /// What a shortcut stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +96,16 @@ pub fn read(lnk: &Path) -> Result<Target, String> {
         let _ = link.GetArguments(&mut arguments);
         let mut working_dir = vec![0u16; TEXT_CHARS];
         let _ = link.GetWorkingDirectory(&mut working_dir);
+        // A text that fills its buffer may be cut off: a cut-off argument
+        // list must never be shown or saved (M8), so such a link is refused.
+        let filled = |b: &[u16]| {
+            b.iter()
+                .position(|&c| c == 0)
+                .is_none_or(|n| n + 1 >= b.len())
+        };
+        if filled(&path) || filled(&arguments) || filled(&working_dir) {
+            return Err("its text is too long".to_owned());
+        }
         Ok(Target {
             path: if have {
                 text(&path).into()

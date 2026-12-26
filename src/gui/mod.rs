@@ -260,6 +260,49 @@ impl Host for RealHost {
         crate::process::launch_of(&snapshot.program(exe), exe, path)
     }
 
+    fn launch_candidates(
+        &self,
+        exe: &str,
+        path: Option<&Path>,
+    ) -> Vec<crate::candidates::Candidate> {
+        use crate::candidates::{Candidate, Source, arrange};
+        // A packaged program is started by its app id: that is its only line
+        // (a path under WindowsApps cannot be started).
+        if let Ok(snapshot) = Snapshot::take()
+            && let Some(aumid) = crate::process::app_id_of(&snapshot.program(exe), exe, path)
+        {
+            return vec![Candidate {
+                source: Source::Store,
+                also: Vec::new(),
+                name: exe.to_owned(),
+                path: PathBuf::new(),
+                args: Vec::new(),
+                cwd: None,
+                elevated: false,
+                recommended: true,
+                aumid: Some(aumid),
+            }];
+        }
+        let mut list = crate::win32::sources::read(exe, path);
+        // The running process, as P5 reads it today (last line).
+        if let Some(launch) = self.launch_of(exe, path)
+            && launch.args_known
+        {
+            list.push(Candidate {
+                source: Source::Running,
+                also: Vec::new(),
+                name: exe.to_owned(),
+                path: launch.image,
+                args: launch.args,
+                cwd: None,
+                elevated: false,
+                recommended: false,
+                aumid: None,
+            });
+        }
+        arrange(list, exe)
+    }
+
     fn icons(&self, wanted: &[bridge::Wanted], size: u32) -> Vec<Option<String>> {
         let started = std::time::Instant::now();
         let running = Snapshot::take()

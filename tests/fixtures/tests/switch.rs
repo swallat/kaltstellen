@@ -103,6 +103,7 @@ fn suspend(exe: &str) -> App {
         path: None,
         action: AppAction::Suspend { trim: true },
         confirmed: false,
+        aumid: None,
     }
 }
 
@@ -114,9 +115,11 @@ fn stop(exe: &str, restart_on_neutral: bool) -> App {
             on_timeout: OnTimeout::Kill,
             restart_on_neutral,
             args: Vec::new(),
+            args_set: false,
             cwd: None,
         },
         confirmed: false,
+        aumid: None,
     }
 }
 
@@ -129,6 +132,7 @@ fn start(path: &Path, args: &[&str]) -> App {
             cwd: None,
         },
         confirmed: false,
+        aumid: None,
     }
 }
 
