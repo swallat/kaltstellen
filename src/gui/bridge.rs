@@ -37,6 +37,9 @@ const MAX_STOP_TIMEOUT_S: u32 = 300;
 pub trait Host {
     fn active_profile(&self) -> String;
     fn running(&self) -> Vec<Candidate>;
+    /// M7: the programs the state file records as frozen by kaltstellen, as
+    /// the entry they were frozen for (name, configured path).
+    fn frozen_entries(&self) -> Vec<(String, Option<String>)>;
     /// How the running program `exe` was started (its path and arguments),
     /// `None` if it does not run or cannot be read. With `path` only the
     /// program from that file counts.
@@ -409,6 +412,8 @@ pub struct EntryView {
     pub protection: &'static str,
     /// M5: markers for errors of the last switch.
     pub errors: Vec<Failure>,
+    /// M7: `running`, `frozen` or `not running`, as of the last state.
+    pub state: &'static str,
 }
 
 /// M4e: one service entry as the page shows it.
@@ -634,7 +639,7 @@ fn protection_name(exe: &str) -> &'static str {
     }
 }
 
-fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
+fn entry_view(app: &App, errors: Vec<Failure>, state: &'static str) -> EntryView {
     let path_text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
     let mut view = EntryView {
         exe: app.exe.clone(),
@@ -648,6 +653,7 @@ fn entry_view(app: &App, errors: Vec<Failure>) -> EntryView {
         confirmed: app.confirmed,
         protection: protection_name(&app.exe),
         errors,
+        state,
     };
     match &app.action {
         AppAction::Start { args, cwd } => {
@@ -819,6 +825,14 @@ impl<H: Host> Bridge<H> {
     pub fn state(&self) -> StateView {
         let active = self.host.active_profile();
         let config = self.document.config();
+        // M7: read once per state, as the failure markers are.
+        let running: std::collections::HashSet<String> = self
+            .host
+            .running()
+            .into_iter()
+            .map(|c| c.exe.to_lowercase())
+            .collect();
+        let frozen = self.host.frozen_entries();
         StateView {
             config_file: self.document.path().display().to_string(),
             default_action: action_name(config.settings.default_action),
@@ -843,7 +857,10 @@ impl<H: Host> Bridge<H> {
                                 &app.exe,
                                 app.path.as_deref(),
                             );
-                            entry_view(app, errors)
+                            let path = app.path.as_ref().map(|p| p.to_string_lossy());
+                            let state =
+                                model::program_state(&app.exe, path.as_deref(), &running, &frozen);
+                            entry_view(app, errors, state)
                         })
                         .collect(),
                     triggers: p.triggers.iter().map(|t| t.text()).collect(),
@@ -1904,6 +1921,9 @@ mod tests {
                 protection: protection::of("anydesk.exe"),
             }]
         }
+        fn frozen_entries(&self) -> Vec<(String, Option<String>)> {
+            vec![("frozen.exe".into(), Some(r"C:\apps\frozen.exe".into()))]
+        }
         fn launch_of(&self, exe: &str, path: Option<&Path>) -> Option<crate::process::Launch> {
             (exe == "anydesk.exe" && path.is_none()).then(|| crate::process::Launch {
                 image: PathBuf::from(r"C:\Tools\AnyDesk\anydesk.exe"),
@@ -2295,6 +2315,11 @@ mod tests {
         let reply = send(&mut b, json!({"v": 1, "id": 1, "type": "running"}));
         assert_eq!(errors(&reply), json!([]));
         let reply = send(&mut b, json!({"v": 1, "id": 2, "type": "get_state"}));
+        // M7: every entry carries the state of its program.
+        assert_eq!(
+            reply["state"]["profiles"][0]["entries"][0]["state"],
+            "not running"
+        );
         assert_eq!(
             errors(&reply),
             json!([{"code": "KS105", "label": "freeze failed",

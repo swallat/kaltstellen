@@ -2,7 +2,7 @@
 //! can be added, the checks before adding one, and the status line after a
 //! switch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -48,6 +48,34 @@ pub fn candidates(processes: &[ProcessInfo], session: u32) -> Vec<Candidate> {
             .then(a.exe.cmp(&b.exe))
     });
     list
+}
+
+/// M7: the state of the program of an entry: `frozen` when the state file
+/// records it as frozen for this entry (name and configured path, as S6
+/// keeps them), else `running` when a program of that name runs (by name
+/// only, as H2 does: the process list has no image paths), else
+/// `not running`. `running` holds lower-case names.
+pub fn program_state(
+    exe: &str,
+    path: Option<&str>,
+    running: &HashSet<String>,
+    frozen: &[(String, Option<String>)],
+) -> &'static str {
+    let same_path = |a: &Option<String>| match (a.as_deref(), path) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if frozen
+        .iter()
+        .any(|(name, p)| name.eq_ignore_ascii_case(exe) && same_path(p))
+    {
+        "frozen"
+    } else if running.contains(&exe.to_lowercase()) {
+        "running"
+    } else {
+        "not running"
+    }
 }
 
 /// What adding `exe` needs (M4, P6).
@@ -215,6 +243,35 @@ mod tests {
             private_bytes: bytes,
             ..ProcessInfo::default()
         }
+    }
+
+    #[test]
+    fn m7_state_of_a_program_is_frozen_running_or_not_running() {
+        let running: HashSet<String> = ["game.exe".to_owned(), "tool.exe".to_owned()].into();
+        let frozen = vec![
+            ("Tool.exe".to_owned(), Some(r"C:\Apps\Tool.exe".to_owned())),
+            ("held.exe".to_owned(), None),
+        ];
+        // Running by name only (H2).
+        assert_eq!(
+            program_state("Game.exe", None, &running, &frozen),
+            "running"
+        );
+        // Frozen: the record names the entry, with its path, case ignored.
+        assert_eq!(
+            program_state("tool.exe", Some(r"c:\apps\tool.exe"), &running, &frozen),
+            "frozen"
+        );
+        // The same name with another path is not that record: it runs.
+        assert_eq!(
+            program_state("tool.exe", Some(r"D:\tool.exe"), &running, &frozen),
+            "running"
+        );
+        assert_eq!(program_state("held.exe", None, &running, &frozen), "frozen");
+        assert_eq!(
+            program_state("none.exe", None, &running, &frozen),
+            "not running"
+        );
     }
 
     #[test]
