@@ -103,4 +103,4 @@ depend on and, with `--apply`, fixes what it can through the GitHub API.
 
 - The security release is started by a tag that the daily task creates,
   not by a `workflow_dispatch` run: in this repository the tag sets the
-  version, and `release.yml` stays as it is. That tag is not signed.
+  version, and `release.yml` stays as it is. That git tag is not signed (the release's `checksums.txt` is, once signing is built).

@@ -119,8 +119,9 @@ differ, this note wins.
   matches (S6).
 - A graceful close and minimising cannot reach a window in the owner's
   session from a service (session 0 isolation; UIPI concerns the unelevated tray only, P7): for elevated programs
-  `stop` means `terminate` after `stop_timeout_s`, with `on_timeout = keep`
-  leaving it running. This is said in the entry dialog.
+  `stop` means `terminate`; the design wanted it only after `stop_timeout_s`,
+  with `on_timeout = keep` leaving it running, but as built it is at once
+  (open-decisions.md, 2026-12-26 item 7). This is said in the entry dialog.
 - Safety: everything the helper froze is recorded in
   `%ProgramData%\kaltstellen\helper-state.json` and resumed when the owner's
   tray asks, when the tray's pipe has been gone for 60 s, at service stop and

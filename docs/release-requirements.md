@@ -1,7 +1,7 @@
 # What a release must contain for the updater
 
 Implemented by `.github/workflows/release.yml` (see [releasing.md](releasing.md));
-signing is still open. The client side is
+signing is decided (minisign, 2026-12-26) but not built yet. The client side is
 described in [spec.md](spec.md) UP1 and implemented in `src/update/`. A
 release that follows this page is picked up by every client that has the
 updater, without changing the client.
@@ -61,11 +61,10 @@ at most 64 KiB, metadata at most 4 MiB.
 
 ## Optional, needs the owner
 
-- **Signing** (spec UP1 "Integrity and authenticity"): either an
-  Authenticode certificate to sign the executable, or an own key pair whose
-  private half (an Actions secret) signs `checksums.txt` as
-  `checksums.txt.sig`. The client does not check either yet; adding the
-  file now changes nothing for existing clients.
+- **Signing** (spec UP1 "Integrity and authenticity"): decided on
+  2026-12-26: minisign signs `checksums.txt` as `checksums.txt.minisig`
+  (private key an Actions secret). The client does not check it yet; adding
+  the file now changes nothing for existing clients.
 - foresprint additionally publishes a cosign bundle of `checksums.txt` and a
   GitHub build attestation per file; both can be added here the same way.
 

@@ -5,6 +5,51 @@ points at the block in [spec.md](spec.md) (or a design note) where the
 reasoning is. Implementation choices made without the owner are marked
 `[assumed]` in the spec and listed here.
 
+## Decided by the owner on 2026-12-26
+
+Review of the open decisions before 1.0.0. Each answer settles the
+`[assumed]` entries named; the entries below stay as the record of what was
+built.
+
+1. **Update signing (UP1)**: the release workflow signs `checksums.txt`
+   with minisign (Ed25519); the private key is an Actions secret, the
+   public key is compiled into kaltstellen, which checks
+   `checksums.txt.minisig` and requires it from the version that adds it.
+   Costs nothing. Known limit: whoever can change the workflow or read the
+   secret can still publish a signed release, so this guards less against a
+   taken-over repository account than an offline key would. Security
+   releases made by the maintenance task are signed too. Not built yet; how the client verifies Ed25519 on every supported
+   Windows version is still to be settled when it is built.
+2. **Signature verdicts (M2 detail 6)**: kept as built. An unknown root
+   (`CERT_E_UNTRUSTEDROOT`) and the other "cannot be decided from local
+   data" results stay neutral (`signature not verifiable here`), also for
+   a self-made certificate; the claimed publisher is never shown.
+3. **Automatic triggers (U4)**: kept as built: poll every 5 s, one string
+   per program (name or full path), one profile per trigger program
+   (`check-config` refuses a program that triggers two).
+4. **M5 failure markers**: kept as built: the markers come from the
+   running tray over the pipe; no copy in `state.json`; without a tray no
+   markers.
+5. **M2 drag and drop, shortcuts**: changed. A dropped `.lnk` is no longer
+   refused; its target is resolved and then checked like any dropped file
+   (`.exe`, fixed local disk, at most 64 per drop). **Not built yet**; the
+   target of a shortcut that is missing, not an `.exe` or on a share is
+   refused with its own message. The other M2 drop details stay as built.
+6. **Profile assistance H1 to H8**: all assumptions confirmed as built,
+   including the guessed thresholds of `Heavy` (500 MiB, 5 % CPU, 1 MiB/s)
+   and the 1.5 s interval.
+7. **Optional helper**: `stop` of an elevated program is a hard `terminate`
+   (owner, 2026-12-26). As built the helper ends it at once, without
+   waiting for `stop_timeout_s` and without honouring `on_timeout = keep`
+   (`end_elevated` in `src/engine.rs`); the wait and `keep` for elevated
+   programs described in design-optional-helper.md are not built. Open
+   follow-up: change the code to wait and honour `keep`, or change the
+   design note. The protected copy in `%ProgramFiles%` and clients
+   authenticated by owner and session stay as designed.
+
+Also settled: the licence is `MIT OR Apache-2.0` (both files in the
+repository); no code-signing certificate for now (2026-12-26).
+
 ## Open
 
 Details chosen while building M2 drag and drop and M5 failure markers,
@@ -32,7 +77,8 @@ which the owner asked for on 2026-11-23 (spec section 8):
 5. **M2 drop target**: anywhere in the window while a profile is shown,
    including the open `Add a program` dialog; nothing during other
    dialogs; at most 64 files per drop; shortcuts (`.lnk`) are refused like
-   other non-`.exe` files instead of being resolved; only files on a fixed
+   other non-`.exe` files instead of being resolved (superseded on
+   2026-12-26: they are to be resolved); only files on a fixed
    local disk (as for icons), checked before any file access.
 6. **M2 navigation**: the page takes every drop, so the WebView never opens
    a dropped file; the existing navigation guard stays as the second line.
@@ -350,9 +396,9 @@ Decided by the owner on 2026-11-24:
 5. The allow list of elevated programs is changed only from an elevated
    prompt (`kaltstellen helper allow ...`), not from the window.
 
-**[assumed]** until reviewed: the protected copy in `%ProgramFiles%` updated by
+**[decided]** (confirmed 2026-12-26): the protected copy in `%ProgramFiles%` updated by
 `kaltstellen helper install`, clients authenticated by owner and session (not
-by path), `stop` of an elevated program is `terminate` after the timeout.
+by path), `stop` of an elevated program is `terminate` (at once as built; see 2026-12-26, item 7).
 
 ## Decided by the owner on 2026-11-24
 
@@ -373,7 +419,8 @@ Decided to be settled later, at the point named:
    [design-elevated-helper.md](design-elevated-helper.md) stays a proposal, to be decided in detail later. Superseded for the optional helper by "Decided: optional background helper" above; the helper note now covers services too.
 3. **Update signing (UP1)**: integrity by SHA-256 from `checksums.txt` only
    for now. Signing (Authenticode certificate or an own key pair) is decided
-   together with the release pipeline.
+   together with the release pipeline. Superseded: decided on 2026-12-26
+   (minisign), see "Decided by the owner on 2026-12-26".
 
 ## Assumptions confirmed by the owner on 2026-11-23
 
