@@ -41,12 +41,10 @@ built.
    including the guessed thresholds of `Heavy` (500 MiB, 5 % CPU, 1 MiB/s)
    and the 1.5 s interval.
 7. **Optional helper**: `stop` of an elevated program is a hard `terminate`
-   (owner, 2026-12-26). As built the helper ends it at once, without
-   waiting for `stop_timeout_s` and without honouring `on_timeout = keep`
-   (`end_elevated` in `src/engine.rs`); the wait and `keep` for elevated
-   programs described in design-optional-helper.md are not built. Open
-   follow-up: change the code to wait and honour `keep`, or change the
-   design note. The protected copy in `%ProgramFiles%` and clients
+   (owner, 2026-12-26): the helper ends it at once, without waiting for
+   `stop_timeout_s` and without honouring `on_timeout = keep`
+   (`end_elevated` in `src/engine.rs`). The design note says the same.
+   The protected copy in `%ProgramFiles%` and clients
    authenticated by owner and session stay as designed.
 
 Also settled: the licence is `MIT OR Apache-2.0` (both files in the
