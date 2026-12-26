@@ -636,7 +636,7 @@ impl Run<'_> {
             // the entry names its own arguments.
             // Not for a program that is never restarted: its arguments may hold
             // secrets and would be written to the state file for nothing.
-            let launch = (*restart_on_neutral)
+            let launch = (*restart_on_neutral && app.aumid.is_none())
                 .then(|| process::launch_of(&processes, &app.exe, app.path.as_deref()))
                 .flatten();
             if args.is_empty() && !*args_set && launch.as_ref().is_some_and(|l| !l.args_known) {

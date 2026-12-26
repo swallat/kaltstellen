@@ -114,7 +114,7 @@ pub fn split_run_value(
             ));
         }
     }
-    (!value.is_empty() && Path::new(value).extension().is_some())
+    (!value.is_empty() && Path::new(value).extension().is_some() && exists(Path::new(value)))
         .then(|| (PathBuf::from(value), Vec::new()))
 }
 

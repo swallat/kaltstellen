@@ -2010,8 +2010,12 @@ async function loadCandidates() {
   // The row shows a hint when a suggestion differs from the entry.
   if (editing) {
     const entry = current().entries[editing.index];
-    const same = (c) => c.path.toLowerCase() === (entry.path || '').toLowerCase()
-      && c.args.join('\n') === entry.args.join('\n') && (c.cwd || '') === (entry.cwd || '');
+    const same = (c) => (c.aumid
+      ? c.aumid === (entry.aumid || '')
+      : c.path.toLowerCase() === (entry.path || '').toLowerCase()
+        && c.args.join('\n') === entry.args.join('\n') && (c.cwd || '') === (entry.cwd || '')
+        // A line without arguments still changes a stop entry that omits `args`.
+        && !(entry.action === 'stop' && !c.args.length && !entry.args_set));
     const key = `${current().name}\n${entryKey(entry)}`;
     const had = suggestionHints.has(key);
     if (data.candidates.some((c) => !same(c))) suggestionHints.add(key); else suggestionHints.delete(key);
@@ -2066,6 +2070,7 @@ $('e-action').addEventListener('change', () => {
   showOptions();
   // Switched to Start in the dialog: fill what is still empty.
   if ($('e-action').value === 'start' && (!$('e-path').value.trim() || !$('e-args').value.trim())) detectIntoForm(false);
+  loadCandidates();
 });
 $('e-detect').addEventListener('click', () => detectIntoForm(true));
 
@@ -2074,8 +2079,11 @@ $('e-detect').addEventListener('click', () => detectIntoForm(true));
 async function detectIntoForm(overwrite) {
   const exe = $('e-exe').value.trim();
   if (!exe) return;
-  // M8: a packaged program is detected by its app id, not by a path.
-  const cands = await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true });
+  // M8: a packaged program is detected by its app id, not by a path (only
+  // on the owner's click; the automatic fill does not read the sources).
+  const cands = overwrite
+    ? await call('launch_candidates', { exe, path: $('e-path').value.trim() || null }, { quiet: true })
+    : { ok: false };
   const store = cands.ok && cands.data.candidates.find((c) => c.source === 'store');
   if (store) {
     $('e-path').value = '';

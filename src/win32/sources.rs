@@ -185,7 +185,11 @@ fn run_candidates(exe: &str, path: Option<&Path>, out: &mut Vec<Candidate>) {
             if !approved(root, &format!(r"{APPROVED}\{approved_key}"), &name) {
                 continue;
             }
-            let value = expand(&text_of(&data));
+            let value = if kind == REG_EXPAND_SZ {
+                expand(&text_of(&data))
+            } else {
+                text_of(&data)
+            };
             // The drive type of the first word is checked before any probe.
             let exists = |p: &Path| on_a_local_disk(p) && p.is_file();
             let Some((program, args)) = candidates::split_run_value(&value, exists) else {
@@ -225,8 +229,8 @@ fn startup_dirs() -> [Option<PathBuf>; 2] {
 
 /// All `.lnk` files below `dir`, with limits; links to directories are not
 /// followed.
-fn shortcuts_in(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > MAX_DEPTH || out.len() >= MAX_LINKS || !on_a_local_disk(dir) {
+fn shortcuts_in(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > max_depth || out.len() >= MAX_LINKS || !on_a_local_disk(dir) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -238,7 +242,7 @@ fn shortcuts_in(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         };
         let path = entry.path();
         if kind.is_dir() {
-            shortcuts_in(&path, depth + 1, out);
+            shortcuts_in(&path, depth + 1, max_depth, out);
         } else if kind.is_file()
             && path
                 .extension()
@@ -316,7 +320,7 @@ pub fn read(exe: &str, path: Option<&Path>) -> Vec<Candidate> {
     {
         let Some(dir) = dir else { continue };
         let mut links = Vec::new();
-        shortcuts_in(&dir, 0, &mut links);
+        shortcuts_in(&dir, 0, 0, &mut links);
         for lnk in links {
             let file = lnk
                 .file_name()
@@ -331,7 +335,7 @@ pub fn read(exe: &str, path: Option<&Path>) -> Vec<Candidate> {
     let startup: Vec<PathBuf> = startup_dirs().into_iter().flatten().collect();
     for dir in menu_dirs().into_iter().flatten() {
         let mut links = Vec::new();
-        shortcuts_in(&dir, 0, &mut links);
+        shortcuts_in(&dir, 0, MAX_DEPTH, &mut links);
         for lnk in links {
             // The Startup folder is listed as autostart above.
             if startup.iter().any(|s| lnk.starts_with(s)) {
@@ -372,6 +376,18 @@ mod tests {
         assert_eq!(found.name, "Chat");
         assert!(!found.elevated);
         assert!(link_candidate(&lnk, Source::StartMenu, "other.exe", None).is_none());
+    }
+
+    #[test]
+    fn m8_a_shortcut_whose_arguments_do_not_fit_is_skipped_not_cut_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Chat.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let lnk = dir.path().join("Long.lnk");
+        // Shortcut arguments are limited by Windows to about 32 K characters;
+        // 20,000 fit in the file but not in a read buffer of 16,384.
+        write_link(&lnk, &exe, &"a".repeat(20_000), dir.path());
+        assert!(link_candidate(&lnk, Source::StartMenu, "chat.exe", None).is_none());
     }
 
     #[test]

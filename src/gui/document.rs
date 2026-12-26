@@ -345,6 +345,7 @@ impl Document {
             {
                 entry.remove("args");
                 entry.remove("cwd");
+                entry.remove("aumid");
             }
             set_keep(entry, "action", action_name(action));
             Ok(())
