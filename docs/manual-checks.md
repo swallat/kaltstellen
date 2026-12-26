@@ -466,8 +466,9 @@ Notepad (see above) on the allow list. Make a profile with that program as
 2. Without the helper (or `act off`): the same switch reports the program as
    needing administrator rights, as before.
 3. Switch to the `stop` profile: the elevated Notepad ends at once.
-4. End the tray (Quit) while the elevated Notepad is frozen: within a few
-   seconds the helper thaws it.
+4. End the tray (Quit) while the elevated Notepad is frozen: it responds
+   again at once, `kaltstellen status` lists nothing as frozen and neither
+   the quit nor a later `kaltstellen recover` reports KS102.
 5. `kaltstellen switch <profile>` from a prompt does not use the helper.
 
 ## Background helper: services (M4e part 1)
@@ -497,7 +498,7 @@ above). Add to a profile (`kaltstellen config` opens the file):
 name = "Spooler"
 ```
 
-1. `kaltstellen check-config` is fine; `kaltstellen preview <profile>` says
+1. `kaltstellen check-config` is fine; `kaltstellen switch <profile> --dry-run` says
    `will stop the service (needs the helper)` for Spooler.
 2. `kaltstellen switch <profile>`: Spooler is stopped; `state.json` lists it
    under `stopped_services`. `kaltstellen switch neutral`: Spooler runs

@@ -245,7 +245,7 @@ impl Actor {
             }
             Verb::Resume => {
                 if known.is_none() {
-                    return Err("the helper did not freeze this program".to_owned());
+                    return Err(NOT_FROZEN.to_owned());
                 }
                 let outcome = self.os.run(pid, created, Verb::Resume, &check);
                 match outcome {
@@ -374,6 +374,9 @@ impl Actor {
         }
     }
 }
+
+/// The reason given for a resume of a program the helper holds no freeze for.
+pub const NOT_FROZEN: &str = "the helper did not freeze this program";
 
 /// Where the record lives.
 pub fn state_file(data_dir: &Path) -> PathBuf {
@@ -622,6 +625,11 @@ mod tests {
         assert!(
             actor.act(Verb::Resume, 100, 7, TRAY).is_err(),
             "not frozen by the helper"
+        );
+        assert_eq!(
+            actor.act(Verb::Resume, 100, 7, TRAY).unwrap_err(),
+            NOT_FROZEN,
+            "the client tells this refusal apart by the text"
         );
         actor.act(Verb::Suspend, 100, 7, TRAY).unwrap();
         actor.act(Verb::Suspend, 100, 7, TRAY).unwrap();
