@@ -121,6 +121,8 @@ pub enum Code {
     UpdateRecord = 807,
     /// The tray could not be stopped for the update.
     UpdateTray = 808,
+    /// The release is not signed, or not by a trusted key.
+    UpdateSignature = 809,
 
     // 10xx: optional background helper (M4)
     /// Installing, removing or controlling the helper service failed.
@@ -190,6 +192,7 @@ impl Code {
         Code::UpdateStart,
         Code::UpdateRecord,
         Code::UpdateTray,
+        Code::UpdateSignature,
         Code::HelperService,
         Code::HelperUnreachable,
         Code::HelperProtocol,

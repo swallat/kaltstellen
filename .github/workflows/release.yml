@@ -124,6 +124,13 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
+      # First, before the files are downloaded (checkout may clean the folder).
+      # Only the list of trusted keys, to check the signature against it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: src/update/trusted-keys.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: kaltstellen-*
@@ -141,6 +148,65 @@ jobs:
           # Exactly these executables and setups, nothing else.
           test "$(ls kaltstellen-*.exe | wc -l)" -eq 4
           ls -l
+      # minisign signature of checksums.txt (spec UP1 "Signature",
+      # docs/signing.md). The tool is pinned and built from its locked
+      # dependencies; the secret is only in the environment of the step
+      # that signs.
+      - name: Install the signing tool
+        run: cargo install --locked rsign2 --version 0.7.0 --root "$RUNNER_TEMP/rsign"
+      - name: Sign checksums.txt
+        working-directory: dist
+        env:
+          # Only a real release gets the secret; a dry run (pull request,
+          # by hand) always signs with a throwaway key.
+          MINISIGN_SECRET_KEY: ${{ needs.version.outputs.publish == 'true' && secrets.MINISIGN_SECRET_KEY || '' }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+          WORKSPACE_KEYS: ${{ github.workspace }}/src/update/trusted-keys.txt
+        run: |
+          rsign="$RUNNER_TEMP/rsign/bin/rsign"
+          umask 077
+          keydir="$(mktemp -d)"
+          trap 'rm -rf "$keydir"' EXIT
+          if [ -n "$MINISIGN_SECRET_KEY" ]; then
+            printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keydir/secret.key"
+          elif [ "$PUBLISH" = "true" ]; then
+            if grep -Eq '^[^#[:space:]]' "$WORKSPACE_KEYS"; then
+              # Clients that list a key refuse an unsigned release (KS809),
+              # so publishing one would stop every update.
+              echo "::error title=Release not signed::The secret MINISIGN_SECRET_KEY is not set, but trusted-keys.txt lists a key: an unsigned release would be refused by every client. Set the secret (docs/signing.md) and run the release again."
+              exit 1
+            fi
+            echo "::warning title=Release not signed::The secret MINISIGN_SECRET_KEY is not set and no key is listed; the release is published unsigned."
+            exit 0
+          else
+            # Dry run without the secret: prove the pipeline with a throwaway key.
+            "$rsign" generate -W -E -p "$keydir/throwaway.pub" -s "$keydir/secret.key" > /dev/null
+            echo "Dry run: signed with a throwaway key; the signature is not kept."
+          fi
+          "$rsign" sign -W -s "$keydir/secret.key" -x checksums.txt.minisig \
+            -t "version:$VERSION file:checksums.txt" checksums.txt
+          # A wrong secret must not give a release that clients refuse: the
+          # signature has to verify with a key embedded in the client.
+          ok=false
+          trusted=false
+          if [ -f "$keydir/throwaway.pub" ]; then
+            "$rsign" verify -p "$keydir/throwaway.pub" -x checksums.txt.minisig checksums.txt
+            ok=true; trusted=true
+          else
+            while read -r key || [ -n "$key" ]; do
+              key="${key%$'\r'}"
+              case "$key" in ""|"#"*) continue;; esac
+              trusted=true
+              if "$rsign" verify -P "$key" -x checksums.txt.minisig checksums.txt; then ok=true; fi
+            done < "$WORKSPACE_KEYS"
+          fi
+          if [ "$trusted" = "false" ]; then
+            echo "::warning title=Signature not checked::src/update/trusted-keys.txt lists no key yet, so clients ignore the signature."
+          elif [ "$ok" = "false" ]; then
+            echo "::error title=Wrong signing key::checksums.txt.minisig does not verify with any key in src/update/trusted-keys.txt."
+            exit 1
+          fi
+          if [ -f "$keydir/throwaway.pub" ]; then rm -f checksums.txt.minisig; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
@@ -153,7 +219,7 @@ jobs:
         with:
           subject-path: |
             dist/kaltstellen-*.exe
-            dist/checksums.txt
+            dist/checksums.txt*
       - name: Publish the release
         if: needs.version.outputs.publish == 'true'
         env:
@@ -167,7 +233,7 @@ jobs:
           flags=()
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "$TAG" --draft --verify-tag --title "kaltstellen $VERSION" \
-            --generate-notes "${flags[@]}" dist/kaltstellen-*.exe dist/checksums.txt
+            --generate-notes "${flags[@]}" dist/kaltstellen-*.exe dist/checksums.txt*
           gh release edit "$TAG" --draft=false
       - name: Dry run
         if: needs.version.outputs.publish != 'true'
