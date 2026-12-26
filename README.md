@@ -62,8 +62,9 @@ rights (one UAC prompt to install, under Settings, Background helper). It adds:
 
 After installing, only observing (new programs, network use) is on. Elevated
 programs and services stay off until an administrator switches the role on
-and allows each program or service, from an elevated prompt (each asks for
-UAC):
+and allows each program or service. Each change asks for UAC unless the
+prompt is already elevated (`allow list` only reads); put paths with spaces
+in quotes:
 
 ```
 kaltstellen helper act on
