@@ -1358,7 +1358,7 @@ impl<H: Host> Bridge<H> {
                     return Err(format!("at most {MAX_DROPPED} files at once"));
                 }
                 let mut files = Vec::new();
-                let mut refused = Vec::new();
+                let mut refused = Vec::<String>::new();
                 for path in dropped {
                     match model::check_dropped(&path, MAX_TEXT) {
                         Ok(found) => files.push(json!({
@@ -1366,7 +1366,8 @@ impl<H: Host> Bridge<H> {
                             "protection": protection_name(&found.exe),
                             "exe": found.exe,
                         })),
-                        Err(reason) => refused.push(reason),
+                        // Bounded, so the page can send it back in `drop_done`.
+                        Err(reason) => refused.push(reason.chars().take(150).collect()),
                     }
                 }
                 Ok(Some(json!({"files": files, "refused": refused})))
