@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::document::{Defaults, Document, EntryEdit, NewEntry, action_name};
+use super::document::{Defaults, Document, EntryEdit, NeutralHotkey, NewEntry, action_name};
 pub use super::icons::Wanted;
 use super::model::{self, AddCheck, Candidate, Failure};
 use crate::config::{Action, App, AppAction, Config, NEUTRAL, OnTimeout};
@@ -238,6 +238,13 @@ pub enum Request {
         index: usize,
         entry: EntryEdit,
     },
+    /// Moves an entry to another place of its profile (the undo of a
+    /// removal puts it back where it was).
+    MoveEntry {
+        profile: String,
+        from: usize,
+        to: usize,
+    },
     RemoveEntry {
         profile: String,
         index: usize,
@@ -367,6 +374,11 @@ pub enum Request {
         stop_timeout_s: u32,
         minimize_before_suspend: bool,
     },
+    /// L13: the emergency hotkey. `null` goes back to the built-in
+    /// default, `""` turns it off.
+    SetNeutralHotkey {
+        hotkey: Option<String>,
+    },
     /// M6: `config_folder`, `log` or `log_folder` in Explorer.
     OpenLocation {
         target: String,
@@ -448,6 +460,12 @@ pub struct StateView {
     /// M6: the other two keys of `[settings]`.
     pub stop_timeout_s: u32,
     pub minimize_before_suspend: bool,
+    /// L13: the emergency hotkey that is registered now (`None`: off, or
+    /// the default gave way to a profile).
+    pub neutral_hotkey: Option<String>,
+    /// L13: the file names `neutral_hotkey` itself.
+    pub neutral_hotkey_written: bool,
+    pub neutral_hotkey_default: &'static str,
     pub locations: Locations,
     pub profiles: Vec<ProfileView>,
     pub autostart: Option<bool>,
@@ -731,8 +749,10 @@ fn is_edit(request: &Request) -> bool {
             | Request::SetHotkey { .. }
             | Request::SetTriggers { .. }
             | Request::SetDefaults { .. }
+            | Request::SetNeutralHotkey { .. }
             | Request::AddEntry { .. }
             | Request::UpdateEntry { .. }
+            | Request::MoveEntry { .. }
             | Request::RemoveEntry { .. }
     )
 }
@@ -838,6 +858,9 @@ impl<H: Host> Bridge<H> {
             default_trim: config.settings.trim,
             stop_timeout_s: config.settings.stop_timeout_s,
             minimize_before_suspend: config.settings.minimize_before_suspend,
+            neutral_hotkey: config.settings.neutral_hotkey.map(|h| h.to_string()),
+            neutral_hotkey_written: self.document.neutral_hotkey_is_written(),
+            neutral_hotkey_default: crate::config::DEFAULT_NEUTRAL_HOTKEY,
             locations: self.host.locations(),
             profiles: config
                 .profiles
@@ -1166,6 +1189,22 @@ impl<H: Host> Bridge<H> {
                     result,
                 )
             }
+            Request::SetNeutralHotkey { hotkey } => {
+                check_text(&[hotkey.as_deref().unwrap_or("")])?;
+                let (choice, what) = match hotkey.as_deref().map(str::trim) {
+                    None => (
+                        NeutralHotkey::Default,
+                        "Emergency hotkey set back to the default".to_owned(),
+                    ),
+                    Some("") => (NeutralHotkey::Off, "Emergency hotkey turned off".to_owned()),
+                    Some(key) => (
+                        NeutralHotkey::Key(key.to_owned()),
+                        format!("Emergency hotkey set to {key}"),
+                    ),
+                };
+                let result = self.document.set_neutral_hotkey(&choice);
+                self.saved(what, result)
+            }
             Request::OpenLocation { target } => {
                 check_text(&[&target])?;
                 let locations = self.host.locations();
@@ -1268,6 +1307,11 @@ impl<H: Host> Bridge<H> {
                     confirmed && warn,
                 );
                 self.saved(format!("{exe} added to \"{profile}\""), result)
+            }
+            Request::MoveEntry { profile, from, to } => {
+                check_text(&[&profile])?;
+                let result = self.document.move_entry(&profile, from, to);
+                self.saved(format!("Entry of \"{profile}\" moved"), result)
             }
             Request::UpdateEntry {
                 profile,
@@ -2637,6 +2681,35 @@ mod tests {
             assert_eq!(send(&mut b, bad)["ok"], false);
         }
         assert_eq!(b.document().config().settings.stop_timeout_s, 15);
+    }
+
+    #[test]
+    fn l13_the_emergency_hotkey_is_shown_set_turned_off_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut b, _) = bridge(&dir);
+        let reply = send(&mut b, json!({"v": 1, "id": 1, "type": "get_state"}));
+        assert_eq!(reply["state"]["neutral_hotkey"], "Ctrl+Shift+Alt+F11");
+        assert_eq!(reply["state"]["neutral_hotkey_written"], false);
+        assert_eq!(
+            reply["state"]["neutral_hotkey_default"],
+            "Ctrl+Shift+Alt+F11"
+        );
+        let set = |hotkey: Value| json!({"v": 1, "id": 2, "type": "set_neutral_hotkey", "hotkey": hotkey});
+        let reply = send(&mut b, set(json!("Win+F9")));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["state"]["neutral_hotkey"], "Win+F9");
+        assert_eq!(reply["state"]["neutral_hotkey_written"], true);
+        let saved = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(saved.contains("neutral_hotkey = \"Win+F9\""), "{saved}");
+        let reply = send(&mut b, set(json!("")));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(reply["state"]["neutral_hotkey"].is_null());
+        assert_eq!(reply["state"]["neutral_hotkey_written"], true);
+        assert_eq!(send(&mut b, set(json!("Ctrl+Nope")))["ok"], false);
+        let reply = send(&mut b, set(Value::Null));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["state"]["neutral_hotkey"], "Ctrl+Shift+Alt+F11");
+        assert_eq!(reply["state"]["neutral_hotkey_written"], false);
     }
 
     #[test]

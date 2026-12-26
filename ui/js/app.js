@@ -140,7 +140,7 @@ function renderUpdate() {
 
 /** M4: the optional background helper (service state, asked on demand). */
 const HELPER_STATES = {
-  not_installed: ['Not installed', 'Not installed. Everything works without it.'],
+  not_installed: ['Not installed', 'Not installed. Programs of your own account work as before; elevated programs, services, new-program detection and network use are unavailable.'],
   stopped: ['Stopped', 'Installed, but the service is stopped.'],
   starting: ['Starting', 'The service is starting.'],
   running: ['Running', 'Installed and running.'],
@@ -905,6 +905,7 @@ async function entryRemove(keys) {
   const name = profile.name;
   const gone = entriesOf(keys);
   const removed = [];
+  const places = new Map();
   for (const e of [...gone].sort((a, b) => entryIndex(b) - entryIndex(a))) {
     const here = current();
     if (!here || here.name !== name) break;
@@ -913,11 +914,12 @@ async function entryRemove(keys) {
     const reply = await call('remove_entry', { profile: name, index });
     if (!reply.ok) break;
     removed.push(e);
+    places.set(e, index);
     entrySel.delete(entryKey(e));
   }
   if (removed.length) {
     clearTimeout(undoTimer);
-    undoRemoved = { profile: name, entries: removed.sort((a, b) => gone.indexOf(a) - gone.indexOf(b)) };
+    undoRemoved = { profile: name, entries: removed.sort((a, b) => places.get(a) - places.get(b)), places };
     $('entries-undo-text').textContent = removed.length === 1 ? `${removed[0].exe} removed from "${name}".` : `${removed.length} programs removed from "${name}".`;
     $('entries-undo').hidden = false;
     undoTimer = setTimeout(clearUndo, 10000);
@@ -942,6 +944,11 @@ async function entryUndo() {
     const here = current();
     const reply = await call('update_entry', { profile: undo.profile, index: here.entries.length - 1, entry: entryPayload(e) });
     if (!reply.ok) return;
+    // Back where it was: entries come back in their old order, so each
+    // old place is right once the ones before it are back.
+    const at = undo.places.get(e);
+    const last = current().entries.length - 1;
+    if (at < last) await call('move_entry', { profile: undo.profile, from: last, to: at });
   }
   await loadUnassigned();
 }
@@ -1034,7 +1041,32 @@ function keyCaps(hotkey) {
   return el('span', { class: 'keys' }, ...hotkey.split('+').map((key) => el('kbd', { text: key })));
 }
 
+/** L13: the emergency hotkey row. */
+function renderNeutralHotkey() {
+  const input = $('neutral-hotkey');
+  if (document.activeElement !== input && !input.hasAttribute('aria-invalid')) input.value = state.neutral_hotkey || '';
+  let text;
+  if (state.neutral_hotkey) text = state.neutral_hotkey_written ? `Set to ${state.neutral_hotkey}.` : `Default (${state.neutral_hotkey}).`;
+  else if (state.neutral_hotkey_written) text = 'Turned off.';
+  else text = `The default ${state.neutral_hotkey_default} is not registered: a profile uses it. Choose another key.`;
+  $('neutral-hotkey-state').textContent = text;
+  $('neutral-hotkey-default').disabled = !state.neutral_hotkey_written;
+}
+
+$('neutral-hotkey-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('neutral-hotkey').removeAttribute('aria-invalid');
+  const reply = await call('set_neutral_hotkey', { hotkey: $('neutral-hotkey').value.trim() });
+  if (!reply.ok) $('neutral-hotkey').setAttribute('aria-invalid', 'true');
+});
+$('neutral-hotkey').addEventListener('input', () => $('neutral-hotkey').removeAttribute('aria-invalid'));
+$('neutral-hotkey-default').addEventListener('click', async () => {
+  $('neutral-hotkey').removeAttribute('aria-invalid');
+  await call('set_neutral_hotkey', { hotkey: null });
+});
+
 function renderSettings() {
+  renderNeutralHotkey();
   if (!defaultsDirty && !DEFAULT_FIELDS.some((id) => document.activeElement === $(id))) {
     fillDefaults();
     markDefaults(false);
