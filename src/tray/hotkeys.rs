@@ -6,8 +6,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use log::{info, warn};
 
-use crate::config::Profile;
+use crate::config::{NEUTRAL, Profile, Settings};
 use crate::hotkey::Hotkey;
+
+/// `WM_HOTKEY` ID of the neutral hotkey (L13); `RegisterHotKey` allows up to
+/// `0xBFFF`, and a profile ID is its position in the file plus one.
+pub const NEUTRAL_ID: i32 = 0xBFFF;
 
 /// One hotkey the configuration asks for. `id` is the `WM_HOTKEY` ID: the
 /// position of the profile in the file plus one, so it stays the same for
@@ -22,7 +26,16 @@ pub struct Binding {
 /// The hotkeys to register for `profiles`. `Ctrl+Alt+<printable>` is left
 /// out (C7: it would steal AltGr characters); the configuration check warns
 /// about it already.
-pub fn wanted(profiles: &[Profile]) -> Vec<Binding> {
+pub fn wanted(settings: &Settings, profiles: &[Profile]) -> Vec<Binding> {
+    // L13: the neutral hotkey has an ID no profile position can reach.
+    let neutral = settings
+        .neutral_hotkey
+        .filter(|h| !h.steals_altgr())
+        .map(|hotkey| Binding {
+            id: NEUTRAL_ID,
+            profile: NEUTRAL.to_owned(),
+            hotkey,
+        });
     profiles
         .iter()
         .enumerate()
@@ -37,6 +50,7 @@ pub fn wanted(profiles: &[Profile]) -> Vec<Binding> {
                 hotkey,
             })
         })
+        .chain(neutral)
         .collect()
 }
 
@@ -155,6 +169,23 @@ mod tests {
         }
     }
 
+    fn no_neutral() -> Settings {
+        Settings {
+            neutral_hotkey: None,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn l13_neutral_hotkey_is_bound_to_neutral_with_its_own_id() {
+        let profiles = vec![profile("a", Some("Ctrl+Shift+Alt+F1"))];
+        let wanted = wanted(&Settings::default(), &profiles);
+        let ids: Vec<(i32, &str)> = wanted.iter().map(|b| (b.id, b.profile.as_str())).collect();
+        assert_eq!(ids, vec![(1, "a"), (NEUTRAL_ID, "neutral")]);
+        assert_eq!(wanted[1].hotkey.to_string(), "Ctrl+Shift+Alt+F11");
+        assert!(super::wanted(&no_neutral(), &profiles).len() == 1);
+    }
+
     #[test]
     fn c7_altgr_combinations_are_not_registered_and_ids_follow_the_file() {
         let profiles = vec![
@@ -163,7 +194,7 @@ mod tests {
             profile("c", Some("Ctrl+Alt+7")),
             profile("d", Some("Win+F2")),
         ];
-        let wanted = wanted(&profiles);
+        let wanted = wanted(&no_neutral(), &profiles);
         let ids: Vec<(i32, &str)> = wanted.iter().map(|b| (b.id, b.profile.as_str())).collect();
         assert_eq!(ids, vec![(1, "a"), (4, "d")]);
         assert_eq!(modifier_flags(&wanted[0].hotkey), 0x4000 | 0x1 | 0x2 | 0x4);
@@ -176,7 +207,7 @@ mod tests {
         let mut log: Vec<String> = Vec::new();
         let taken = "Ctrl+Shift+Alt+F2";
         let run = |r: &mut Registrar, profiles: &[Profile], log: &mut Vec<String>| {
-            let wanted = wanted(profiles);
+            let wanted = wanted(&no_neutral(), profiles);
             let mut registered = Vec::new();
             let mut released = Vec::new();
             r.sync(

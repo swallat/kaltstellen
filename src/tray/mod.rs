@@ -583,7 +583,11 @@ impl App {
     /// WP9: registers what the configuration asks for now (C4 re-read),
     /// releases what it no longer does.
     fn sync_hotkeys(&mut self) {
-        let wanted = hotkeys::wanted(&lock(&self.source).config().profiles);
+        let wanted = {
+            let source = lock(&self.source);
+            let config = source.config();
+            hotkeys::wanted(&config.settings, &config.profiles)
+        };
         self.hotkeys.sync(
             &wanted,
             &mut |b| {
