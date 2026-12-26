@@ -130,6 +130,14 @@ Let *prev* be the set of processes recorded in state (suspended or stopped by ka
   - A hotkey another program holds is logged once per hotkey and profile, listed in the menu as `Hotkey not available: <hotkey> (<profile>)`, and tried again at every later sync; it does not set the error state. The profile stays usable from the menu and the command line.
   - All hotkeys are released at Quit; Windows also releases them when the tray process ends.
 
+- **L13 Neutral hotkey (emergency exit)** **[decided]** (owner, 2026-12-26: a key that deactivates the active profile at once when the mouse hangs):
+  - `[settings] neutral_hotkey` (C7 syntax). The tray registers it like a profile hotkey (L10) and a press is queued like a click on `Neutral` (W3): everything frozen is resumed, stopped programs with `restart_on_neutral` are started again. Default **[assumed]** `Ctrl+Shift+Alt+F12`; `""` turns it off. It is on by default because a key that has to be set up before the emergency does not help in it.
+  - Conflicts: an explicit value that a profile hotkey also uses is an error at that profile (C5); the default gives way to a profile that uses it, with a warning. A key another program holds is reported like any hotkey (L10, `Hotkey not available: …`). `Ctrl+Alt+<printable>` is not registered (C7).
+  - **Why it works with a frozen input hook (P10 analysis).** A frozen program with a `WH_MOUSE_LL` hook delays only mouse events (each up to the hook timeout); the keyboard stays normal, so the hotkey arrives at once. With a frozen `WH_KEYBOARD_LL` hook every key event waits for the timeout, so the four key events of the hotkey take a few seconds, but the hotkey still arrives (`RegisterHotKey` is evaluated after the hooks) and the tray, which is never frozen, switches. **[assumed]** (timing, to be checked on the development VM, never on the owner's work desktop).
+  - **Other ways out**, in this order if the hotkey does not help: `Neutral` in the tray menu (works with a lagging mouse, only slowly); `kaltstellen recover` from the Run box (`Win+R`, keyboard only); signing out or ending the session, which resumes everything (S3, `WM_QUERYENDSESSION`). Not built: an automatic fall-back to `neutral` when input lags, because it needs the watcher that was ruled out (Q1) and lag cannot be measured reliably.
+  - While a switch runs, the press waits in the queue like a `Neutral` click (W3), so it is slowed by a long `stop_timeout_s` of the running switch **[assumed]** (interrupting a running switch is left out of this item).
+  - The main window shows and sets the key in `Settings`, section `General` **[assumed]** (not built yet; until then it is edited in `config.toml`).
+
 - **L12 Automatic triggers (U4)** **[decided]** (owner, 2026-11-23; built on the owner's request on 2026-11-23). The decisions are in [design-automatic-triggers.md](design-automatic-triggers.md); as built:
   - Configuration: `trigger` and `priority` per profile (section 5, C9). Nothing is automatic unless a profile names triggers.
   - Detection: the tray polls the handle-free process snapshot (A8) with a repeating Win32 timer on its window, only while at least one profile has triggers and `Automatic switching` is on, and not while it quits or the session ends. No thread of its own. A trigger with a path needs the image path of the processes of that name; each is opened once with query access only and remembered by PID and creation time (A7 least access, as for entries with a path). Only processes of the tray's session count.
@@ -198,6 +206,7 @@ default_action = "suspend"
 trim = true                   # EmptyWorkingSet after suspend
 stop_timeout_s = 8
 minimize_before_suspend = true
+neutral_hotkey = "Ctrl+Shift+Alt+F12"   # L13: back to neutral at once; "" turns it off
 
 [[profile]]
 name = "focus"
@@ -470,6 +479,7 @@ watch = true                  # M4c, optional, default false; needs the helper
 | T30 | H9: started programs are offered once; short-lived ones, programs with an entry, dismissed, protected and Windows programs are not; one notification names several together; a silent helper is asked less often; `seen.json` lists them first until the profile is applied again. |
 | T31 | H10: a click on an action button changes only that entry (other fields stay); the options switches appear only for the matching action; `Remove` followed by `Undo` brings the entry back with its options; a warn-list entry is not set to `Freeze` or `Stop` unconfirmed. (Page behaviour, checked in the browser preview.) |
 | T32 | H5 part 3: a repeated `stayed` result of a program that is heavy now proposes `Freeze` (not when it is light or has a deciding entry); a repeated `came back` of a stopped program proposes `Leave as it is` when it runs without a window and `Freeze` with a window or when it does not run. (Unit tests on `Probe`.) |
+| T34 | L13: the default `neutral_hotkey` is read, `""` turns it off, an explicit key that a profile uses is an error, the default gives way to a profile with a warning, the tray binds it to `neutral` with its own ID (unit tests). A press with a frozen program resumes it and, with a frozen keyboard-hook program, still arrives (to be checked on the VM). |
 | T13 | Long freeze: each target program frozen for 10 minutes or more, then checked by hand (network, sync, audio, licence). Not coverable in the VM; run on the desktop. |
 
 ## 11. Milestones (replaces plan.md M1 to M4)

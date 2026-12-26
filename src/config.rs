@@ -40,7 +40,13 @@ pub struct Settings {
     pub trim: bool,
     pub stop_timeout_s: u32,
     pub minimize_before_suspend: bool,
+    /// L13: the hotkey that switches to `neutral` at once. `None` when the
+    /// file turns it off with `""`.
+    pub neutral_hotkey: Option<Hotkey>,
 }
+
+/// L13: the default of `neutral_hotkey`.
+pub const DEFAULT_NEUTRAL_HOTKEY: &str = "Ctrl+Shift+Alt+F12";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -49,6 +55,7 @@ impl Default for Settings {
             trim: true,
             stop_timeout_s: 8,
             minimize_before_suspend: true,
+            neutral_hotkey: Hotkey::parse(DEFAULT_NEUTRAL_HOTKEY).ok(),
         }
     }
 }
@@ -359,6 +366,7 @@ struct RawSettings {
     trim: Option<bool>,
     stop_timeout_s: Option<u32>,
     minimize_before_suspend: Option<bool>,
+    neutral_hotkey: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -414,7 +422,19 @@ impl Check<'_> {
 
     fn config(&mut self, raw: RawConfig) -> Config {
         let mut settings = Settings::default();
+        let mut hotkeys: HashMap<Hotkey, String> = HashMap::new();
+        // L13: an explicit value is checked first, so a clash is reported at
+        // the profile that uses the same key.
+        let mut default_neutral_hotkey = true;
         if let Some(raw) = raw.settings {
+            if let Some(text) = raw.neutral_hotkey {
+                default_neutral_hotkey = false;
+                settings.neutral_hotkey = if text.get_ref().trim().is_empty() {
+                    None
+                } else {
+                    self.hotkey(&text, NEUTRAL, &mut hotkeys)
+                };
+            }
             if let Some(action) = raw.default_action {
                 if *action.get_ref() == Action::Start {
                     self.error(
@@ -434,7 +454,6 @@ impl Check<'_> {
         }
 
         let mut names: HashMap<String, usize> = HashMap::new();
-        let mut hotkeys: HashMap<Hotkey, String> = HashMap::new();
         // U4: the triggers of the profiles so far, with their profile.
         let mut triggers_seen: Vec<(Trigger, String)> = Vec::new();
         let mut profiles = Vec::new();
@@ -491,6 +510,24 @@ impl Check<'_> {
                 watch: raw.watch.unwrap_or(false),
                 services,
             });
+        }
+        // L13: the default key yields to a profile that uses it.
+        if default_neutral_hotkey {
+            if let Some(key) = settings.neutral_hotkey {
+                if let Some(owner) = profiles
+                    .iter()
+                    .find(|p| p.hotkey == Some(key))
+                    .map(|p| p.name.clone())
+                {
+                    self.warnings.push(Issue {
+                        line: None,
+                        message: format!(
+                            "the default neutral_hotkey {key} is not registered: profile \"{owner}\" uses it"
+                        ),
+                    });
+                    settings.neutral_hotkey = None;
+                }
+            }
         }
         Config { settings, profiles }
     }
@@ -1260,6 +1297,25 @@ name = "a"
         assert_eq!(rejected.code, Code::ConfigInvalid);
         let lines: Vec<_> = rejected.issues.iter().map(|i| i.line.unwrap()).collect();
         assert_eq!(lines, vec![2, 5, 7]);
+    }
+
+    #[test]
+    fn l13_neutral_hotkey_default_off_switch_and_clashes() {
+        let key = |l: &Loaded| l.config.settings.neutral_hotkey.map(|h| h.to_string());
+        assert_eq!(key(&ok("")).as_deref(), Some("Ctrl+Shift+Alt+F12"));
+        let off = ok("[settings]\nneutral_hotkey = \"\"\n");
+        assert_eq!(key(&off), None);
+        let own = ok("[settings]\nneutral_hotkey = \"Win+F9\"\n");
+        assert_eq!(key(&own).as_deref(), Some("Win+F9"));
+        // An explicit key that a profile uses too is an error at the profile.
+        let clash = parse(
+            "[settings]\nneutral_hotkey = \"Win+F9\"\n[[profile]]\nname = \"a\"\nhotkey = \"Win+F9\"\n",
+        );
+        assert!(clash.is_err());
+        // The default yields to a profile, with a warning.
+        let loaded = ok("[[profile]]\nname = \"a\"\nhotkey = \"Ctrl+Shift+Alt+F12\"\n");
+        assert_eq!(key(&loaded), None);
+        assert_eq!(loaded.warnings.len(), 1);
     }
 
     #[test]
