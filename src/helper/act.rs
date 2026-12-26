@@ -375,6 +375,40 @@ impl Actor {
     }
 }
 
+/// At removal: resumes what the record still holds and deletes it. Returns
+/// how many programs could not be resumed; then the record stays, because
+/// it is the only note that they are frozen.
+pub fn release_record(file: &Path, os: &dyn Os) -> std::result::Result<usize, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+    };
+    let left: Vec<Frozen> = match serde_json::from_str::<StateFile>(&text) {
+        Ok(state) if state.version == 1 => {
+            let always = |_: &Inspected| Ok(());
+            state
+                .frozen
+                .into_iter()
+                .filter(|entry| {
+                    os.run(entry.pid, entry.created, Verb::Resume, &always)
+                        .is_err()
+                })
+                .collect()
+        }
+        // Not a record this helper knows: nothing to resume.
+        Ok(_) | Err(_) => Vec::new(),
+    };
+    if left.is_empty() {
+        return match std::fs::remove_file(file) {
+            Ok(()) => Ok(0),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(format!("cannot remove {}: {e}", file.display())),
+        };
+    }
+    Ok(left.len())
+}
+
 /// The reason given for a resume of a program the helper holds no freeze for.
 pub const NOT_FROZEN: &str = "the helper did not freeze this program";
 
@@ -681,6 +715,25 @@ mod tests {
         actor.release_all();
         assert!(!os.frozen(100, 7));
         assert_eq!(actor.frozen_count(), 0);
+    }
+
+    #[test]
+    fn the_record_is_released_and_removed_at_uninstall() {
+        let dir = std::env::temp_dir().join(format!("kaltstellen-rel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = state_file(&dir);
+        let os = Arc::new(FakeOs::default());
+        os.add(50, 5, r"C:\Kalt\kaltstellen.exe", OWNER, 1);
+        os.add(100, 7, TOOL, OWNER, 1);
+        let actor = Actor::new(&policy(true, &[TOOL]), os.clone(), Some(file.clone()), 9);
+        actor.act(Verb::Suspend, 100, 7, TRAY).unwrap();
+        assert!(file.exists());
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        assert!(!os.frozen(100, 7));
+        assert!(!file.exists());
+        // No record is fine, too.
+        assert_eq!(release_record(&file, os.as_ref()), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
