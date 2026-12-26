@@ -137,8 +137,12 @@ function Invoke-Setup([string[]]$Arguments) {
 
 # The uninstaller copies itself to is-*-uninstall.tmp, starts that copy and
 # returns at once; the copy removes the files and only then deletes the
-# data (usPostUninstall). Done is when that copy has ended.
-function Invoke-Uninstall([string[]]$Arguments) {
+# data (usPostUninstall). Done is when that copy has ended. A process whose
+# path cannot be read at that moment looks like "not running", and the
+# registry entry is removed before the data are (seen on CI: the check ran
+# while the copy was still deleting), so the caller also names the result it
+# waits for in $Until, and a failure prints what is left and the log.
+function Invoke-Uninstall([string[]]$Arguments, [scriptblock]$Until) {
     $un = Join-Path $app 'unins000.exe'
     Assert (Test-Path -LiteralPath $un) 'the uninstaller is there'
     $log = Join-Path $root ("uninstall-" + [Guid]::NewGuid().ToString('N').Substring(0, 6) + '.log')
@@ -152,6 +156,17 @@ function Invoke-Uninstall([string[]]$Arguments) {
             })
         $running.Count -eq 0 -and -not (Test-Path -LiteralPath $UninstallKey)
     } 120 'the uninstaller finished'
+    if ($Until) {
+        try {
+            Wait-Until $Until 60 'the uninstaller removed what it should'
+        }
+        catch {
+            Write-Host "left in $root :"
+            Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName | Write-Host
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 60 | Write-Host }
+            throw
+        }
+    }
 }
 
 function Start-Window {
@@ -207,7 +222,7 @@ try {
     & $exe autostart on | Out-Null
 
     Write-Host '--- 3. uninstall, keeping the profiles and data'
-    Invoke-Uninstall @()
+    Invoke-Uninstall @() -Until { -not (Test-Path -LiteralPath $app) }
     Assert (-not (Test-Path -LiteralPath $app)) 'program folder removed'
     Assert (@(Get-FromRoot).Count -eq 0) 'the tray ended'
     Assert (-not (Test-Path -LiteralPath $Shortcut)) 'shortcut removed'
@@ -220,7 +235,9 @@ try {
     # Someone else's file in the (redirected) folder: never deleted.
     $foreign = Join-Path $cfg 'notes.txt'
     Set-Content -LiteralPath $foreign -Value 'not kaltstellen''s'
-    Invoke-Uninstall @('/REMOVEDATA')
+    Invoke-Uninstall @('/REMOVEDATA') -Until {
+        -not (Test-Path -LiteralPath (Join-Path $cfg 'config.toml')) -and -not (Test-Path -LiteralPath (Join-Path $cfg 'settings.json')) -and -not (Test-Path -LiteralPath $data)
+    }
     Assert (-not (Test-Path -LiteralPath (Join-Path $cfg 'config.toml')) -and -not (Test-Path -LiteralPath (Join-Path $cfg 'settings.json'))) 'configuration deleted'
     Assert (-not (Test-Path -LiteralPath $data)) 'data folder deleted'
     Assert (Test-Path -LiteralPath $foreign) 'a file of someone else stays'
