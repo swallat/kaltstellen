@@ -140,10 +140,9 @@ mod tests {
         let lnk = dir.path().join("Tool.lnk");
         create(&lnk, &exe, "--fast \"a b\"");
         let target = read(&lnk).unwrap();
-        assert_eq!(
-            target.path.to_string_lossy().to_lowercase(),
-            exe.to_string_lossy().to_lowercase()
-        );
+        // Windows may give the long or the 8.3 form of the folder.
+        assert!(target.path.is_file(), "{:?}", target.path);
+        assert!(target.path.ends_with("Tool.exe"), "{:?}", target.path);
         assert_eq!(target.arguments, "--fast \"a b\"");
     }
 
