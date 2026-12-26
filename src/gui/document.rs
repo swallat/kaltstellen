@@ -295,7 +295,10 @@ impl Document {
             let mut items: Vec<Table> = (0..len).map(|_| apps.remove(0)).collect();
             let item = items.remove(from);
             items.insert(to.min(items.len()), item);
-            for item in items {
+            for mut item in items {
+                // Parsed tables keep the place they had in the file and
+                // would be written in the old order again.
+                item.set_position(None);
                 apps.push(item);
             }
             Ok(())
@@ -1337,6 +1340,30 @@ name = "music"
         d.move_entry("focus", 0, 99).unwrap();
         assert_eq!(exes(&d), before);
         assert!(d.move_entry("focus", 99, 0).is_err());
+    }
+
+    #[test]
+    fn move_entry_reorders_entries_read_from_the_file() {
+        let text = "[[profile]]\nname = \"a\"\n\n[[profile.app]]\nexe = \"one.exe\" # first\n\n[[profile.app]]\nexe = \"two.exe\"\n\n[[profile.app]]\nexe = \"three.exe\"\n\n[[profile]]\nname = \"b\"\n\n[[profile.app]]\nexe = \"other.exe\"\n";
+        let mut d = Document::from_text(Path::new("C:\\cfg\\c.toml"), text).unwrap();
+        d.move_entry("a", 2, 0).unwrap();
+        let written = d.doc.to_string();
+        let again = Document::from_text(Path::new("C:\\cfg\\c.toml"), &written).unwrap();
+        let exes = |d: &Document, p: usize| -> Vec<String> {
+            d.config().profiles[p]
+                .apps
+                .iter()
+                .map(|a| a.exe.clone())
+                .collect()
+        };
+        assert_eq!(exes(&d, 0), ["three.exe", "one.exe", "two.exe"]);
+        assert_eq!(
+            exes(&again, 0),
+            ["three.exe", "one.exe", "two.exe"],
+            "{written}"
+        );
+        assert_eq!(exes(&again, 1), ["other.exe"], "{written}");
+        assert!(written.contains("exe = \"one.exe\" # first"));
     }
 
     #[test]
