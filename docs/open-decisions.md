@@ -43,7 +43,10 @@ built.
 7. **Optional helper**: `stop` of an elevated program is a hard `terminate`
    (owner, 2026-12-26): the helper ends it at once, without waiting for
    `stop_timeout_s` and without honouring `on_timeout = keep`
-   (`end_elevated` in `src/engine.rs`). The design note says the same.
+   (`end_elevated` in `src/engine.rs`). This holds only when the tray applies
+   the profile with the helper enabled and the helper accepts the request;
+   otherwise the program stays and is reported as needing admin rights.
+   The design note says the same.
    The protected copy in `%ProgramFiles%` and clients
    authenticated by owner and session stay as designed.
 

@@ -121,7 +121,10 @@ differ, this note wins.
   session from a service (session 0 isolation; UIPI concerns the unelevated tray only, P7): for elevated programs
   `stop` means `terminate`, at once: the helper does not wait for
   `stop_timeout_s` and `on_timeout = keep` does not apply to them (owner
-  decision of 2026-12-26, open-decisions.md item 7). This is said in the entry dialog.
+  decision of 2026-12-26, open-decisions.md item 7). This applies when the tray
+  applies the profile with the helper enabled and the helper accepts the
+  request; the CLI does not use the helper. The entry dialog does not say this
+  yet.
 - Safety: everything the helper froze is recorded in
   `%ProgramData%\kaltstellen\helper-state.json` and resumed when the owner's
   tray asks, when the tray's pipe has been gone for 60 s, at service stop and
